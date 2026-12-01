@@ -82,6 +82,7 @@ export function SearchPage() {
 
   const { config } = useSiteConfig();
   const isSearchEnabled = config?.feature_search !== false;
+  const pageSize = config?.posts_per_page || 10;
 
   const query = searchParams.get('q') || '';
   const categoryParam = searchParams.get('category');
@@ -126,7 +127,7 @@ export function SearchPage() {
         category: categoryParam || undefined,
         tag: tagParam || undefined,
         page: pageNum.toString(),
-        limit: '10',
+        limit: pageSize.toString(),
         sort: query ? 'relevance' : 'published_at',
         use_fts: 'true',
       });
@@ -136,7 +137,7 @@ export function SearchPage() {
         // 用函数式更新，避免闭包里的旧 posts 覆盖「加载更多」累积的结果
         setPosts((prev) => (pageNum === 1 ? transformed : [...prev, ...transformed]));
         setTotal(response.data.total || 0);
-        setHasMore((pageNum * 10) < (response.data.total || 0));
+        setHasMore((pageNum * pageSize) < (response.data.total || 0));
         setPage(pageNum);
       } else {
         throw new Error(response.error || '搜索失败');
@@ -155,9 +156,9 @@ export function SearchPage() {
       setPosts([]);
       setLoading(false);
     }
-    // loadSearchResults 依赖当次渲染的 query/filters，这里只按查询条件变化触发
+    // loadSearchResults 依赖当次渲染的 query/filters/pageSize，变化时重新搜索
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, categoryParam, tagParam]);
+  }, [query, categoryParam, tagParam, pageSize]);
 
   const loadMore = () => {
     if (!loading && hasMore) loadSearchResults(page + 1);

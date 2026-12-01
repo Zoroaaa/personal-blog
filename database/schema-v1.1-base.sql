@@ -727,8 +727,11 @@ INSERT OR IGNORE INTO site_config (key, value, type, category, description) VALU
   ('feature_oauth_github', 'true', 'boolean', 'features', '启用GitHub登录'),
   ('feature_rss', 'true', 'boolean', 'features', '启用RSS订阅'),
   ('comment_approval_required', 'false', 'boolean', 'features', '评论需要审核'),
-  ('allow_html_comments', 'false', 'boolean', 'features', '允许HTML评论'),
   ('max_comment_length', '1000', 'number', 'features', '评论最大长度');
+
+-- allow_html_comments 从未实现（评论统一走纯文本消毒与富文本编辑器），
+-- 已从配置页移除；这里清理历史库中可能残留的行，保证重放后不再出现。
+DELETE FROM site_config WHERE key = 'allow_html_comments';
 
 INSERT OR IGNORE INTO site_config (key, value, type, category, description) VALUES
   ('footer_text', '', 'string', 'general', '页脚版权文字（留空使用默认）'),

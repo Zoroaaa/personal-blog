@@ -63,7 +63,6 @@ export interface SiteConfig {
   
   // 评论设置
   comment_approval_required: boolean;
-  allow_html_comments?: boolean;
   max_comment_length?: number;
   
   // 页脚配置
@@ -120,7 +119,6 @@ const DEFAULT_CONFIG: SiteConfig = {
   
   // 评论设置
   comment_approval_required: false,
-  allow_html_comments: false,
   max_comment_length: 1000,
   
   // 页脚配置
@@ -237,9 +235,14 @@ export function useSiteConfig() {
     // 同步字体配置
     if (config.theme_font_family || config.theme_font_url) {
       const root = document.documentElement;
-      if (config.theme_font_family) {
-        root.style.setProperty('--font-family', config.theme_font_family);
-        document.body.style.fontFamily = config.theme_font_family;
+      // 历史配置里可能残留已移除的 'custom' 选项值；它不是有效字体名，
+      // 会覆盖正文字体导致回退，这里按系统默认字体处理。
+      const fontFamily = config.theme_font_family === 'custom'
+        ? 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
+        : config.theme_font_family;
+      if (fontFamily) {
+        root.style.setProperty('--font-family', fontFamily);
+        document.body.style.fontFamily = fontFamily;
       }
       
       // 加载自定义字体文件

@@ -17,12 +17,15 @@ import { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { api } from '../utils/api';
 import { Breadcrumbs } from '../components/Breadcrumbs';
+import { useSiteConfig } from '../hooks/useSiteConfig';
 import { transformTag, transformPostList } from '../utils/apiTransformer';
 import type { Tag, PostListItem } from '../types';
 
 
 export function TagPage() {
   const { slug } = useParams<{ slug: string }>();
+  const { config } = useSiteConfig();
+  const pageSize = config?.posts_per_page || 10;
 
   const [tag, setTag] = useState<Tag | null>(null);
   const [posts, setPosts] = useState<PostListItem[]>([]);
@@ -43,7 +46,7 @@ export function TagPage() {
     if (slug) {
       loadTagPosts();
     }
-  }, [slug, page]);
+  }, [slug, page, pageSize]);
 
   const loadTag = async () => {
     try {
@@ -66,7 +69,7 @@ export function TagPage() {
     try {
       const response = await api.getTagPosts(slug!, {
         page: page.toString(),
-        limit: '10'
+        limit: pageSize.toString()
       });
       if (response.success && response.data) {
         setPosts(transformPostList(response.data.posts || []));

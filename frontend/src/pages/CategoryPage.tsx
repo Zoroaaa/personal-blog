@@ -17,12 +17,15 @@ import { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { api } from '../utils/api';
 import { Breadcrumbs } from '../components/Breadcrumbs';
+import { useSiteConfig } from '../hooks/useSiteConfig';
 import { transformCategory, transformPostList } from '../utils/apiTransformer';
 import type { Category, PostListItem } from '../types';
 
 
 export function CategoryPage() {
   const { slug } = useParams<{ slug: string }>();
+  const { config } = useSiteConfig();
+  const pageSize = config?.posts_per_page || 10;
 
   const [category, setCategory] = useState<Category | null>(null);
   const [posts, setPosts] = useState<PostListItem[]>([]);
@@ -43,7 +46,7 @@ export function CategoryPage() {
     if (slug) {
       loadCategoryPosts();
     }
-  }, [slug, page]);
+  }, [slug, page, pageSize]);
 
   const loadCategory = async () => {
     try {
@@ -66,7 +69,7 @@ export function CategoryPage() {
     try {
       const response = await api.getCategoryPosts(slug!, {
         page: page.toString(),
-        limit: '10'
+        limit: pageSize.toString()
       });
       if (response.success && response.data) {
         setPosts(transformPostList(response.data.posts || []));

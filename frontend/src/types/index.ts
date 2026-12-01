@@ -656,7 +656,6 @@ export interface SiteConfig {
   posts_per_page: number;
   upload_max_image_size_mb: number;
   upload_max_file_size_mb: number;
-  allow_html_comments?: boolean;
   max_comment_length?: number;
 
   // 索引签名，允许动态访问配置项

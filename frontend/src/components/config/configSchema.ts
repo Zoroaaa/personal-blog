@@ -174,20 +174,19 @@ export const configGroups: ConfigGroup[] = [
         key: 'theme_font_family',
         label: '字体族',
         type: 'select',
-        description: '选择网站使用的字体。如需使用自定义字体，请先选择"自定义字体"，然后在下方填写字体文件URL',
+        description: '选择网站使用的字体族。如需额外字体，请在下方填写字体 CSS 链接并选择对应字体族',
         options: [
           { label: '系统默认字体', value: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif' },
           { label: '思源黑体 (Noto Sans SC)', value: '"Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei", sans-serif' },
           { label: '微软雅黑', value: '"Microsoft YaHei", "PingFang SC", sans-serif' },
-          { label: '宋体', value: 'SimSun, "Songti SC", serif' },
-          { label: '自定义字体', value: 'custom' }
+          { label: '宋体', value: 'SimSun, "Songti SC", serif' }
         ]
       },
       {
         key: 'theme_font_url',
         label: '自定义字体文件URL',
         type: 'url',
-        description: '当字体族选择"自定义字体"时，需要填写字体文件URL。支持woff2/woff/ttf格式。推荐从 Google Fonts 或阿里巴巴普惠体获取字体链接',
+        description: '字体 CSS 链接（如 Google Fonts），用于加载上方所选字体族；不是 woff2/ttf 文件直链',
         placeholder: 'https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;700&display=swap',
         validation: validateUrl
       }
@@ -283,21 +282,15 @@ export const configGroups: ConfigGroup[] = [
       },
       {
         key: 'feature_rss',
-        label: '启用RSS订阅 (实现中)',
+        label: '启用RSS订阅',
         type: 'boolean',
-        description: '提供RSS订阅功能 (此功能正在开发中，暂不可用)'
+        description: '提供 /feed.xml 与 /feed.json，并在页脚显示 RSS 订阅入口'
       },
       {
         key: 'comment_approval_required',
         label: '评论需要审核',
         type: 'boolean',
-        description: '新评论需要管理员审核后才能显示'
-      },
-      {
-        key: 'allow_html_comments',
-        label: '允许HTML评论 (实现中)',
-        type: 'boolean',
-        description: '允许在评论中使用HTML标签 (此功能正在开发中，暂不可用)'
+        description: '开启后新评论进入待审核状态，管理员批准后才会公开显示'
       },
       {
         key: 'max_comment_length',
@@ -347,7 +340,7 @@ export const configGroups: ConfigGroup[] = [
         key: 'posts_per_page',
         label: '每页文章数',
         type: 'number',
-        description: '列表页每页显示的文章数量',
+        description: '首页、分类、标签、专栏与搜索列表每页显示的文章数量',
         min: 5,
         max: 50,
         placeholder: '10'
