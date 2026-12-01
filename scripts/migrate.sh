@@ -41,8 +41,8 @@ fi
 echo "🔄 运行数据库迁移 [$TARGET]..."
 echo "📦 目标数据库: $DB_NAME"
 
-# 顺序不可调换：v1.1 为基础表，v1.3 / v1.4 依赖其建好的表
-for f in schema-v1.1-base.sql schema-v1.3-notification-messaging.sql schema-v1.4-refresh-tokens.sql; do
+# 顺序不可调换：v1.1 为基础表，v1.3 / v1.4 / v1.5 依赖其建好的表
+for f in schema-v1.1-base.sql schema-v1.3-notification-messaging.sql schema-v1.4-refresh-tokens.sql schema-v1.5-scheduled-publish.sql; do
     echo "📝 执行 $f ..."
     npx wrangler d1 execute "$DB_NAME" $REMOTE_FLAG --config "$WRANGLER_CONFIG" --file="$DB_DIR/$f" --yes
 done

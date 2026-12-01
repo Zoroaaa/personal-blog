@@ -13,6 +13,7 @@
 - [通用说明](#通用说明)
 - [认证接口](#认证接口)
 - [文章接口](#文章接口)
+- [首页聚合接口](#首页聚合接口)
 - [专栏接口](#专栏接口)
 - [评论接口](#评论接口)
 - [分类接口](#分类接口)
@@ -306,6 +307,26 @@ GET /api/posts
 }
 ```
 
+### 获取后台文章列表（含草稿/归档）
+
+```
+GET /api/posts/admin
+```
+
+需要登录（`Authorization: Bearer <token>`）。
+
+**查询参数**:
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| page | number | 页码，默认 1 |
+| limit | number | 每页数量，默认 10，上限见 `POST_CONSTANTS.MAX_PAGE_SIZE` |
+| status | string | 状态过滤，仅接受 `draft` / `published` / `archived`；其它值按「全部」处理 |
+| keyword | string | 关键词，匹配标题或摘要 |
+
+**响应**: `{ success, data: { posts: PostListItem[], pagination: { page, limit, total, totalPages } } }`
+
+> 列表与 `total` 使用同一份过滤条件（含 status/keyword 与作者软删过滤），筛选后分页不会虚高。
+
 ### 获取单篇文章
 
 ```
@@ -357,6 +378,37 @@ GET /api/posts/:slug
 }
 ```
 
+### 获取文章详情（聚合）🆕
+
+```
+GET /api/posts/:slug/detail
+```
+
+详情页首屏用它替代「正文 + 相邻 + 推荐」三个串行请求，评论列表仍走分页接口。
+密码文章只返回摘要（`post.requires_password = true`），`adjacent`/`recommended` 为空。
+
+**请求头**: 可选 `X-Post-Token: <文章密码访问令牌>`
+
+**响应**:
+```json
+{
+  "success": true,
+  "data": {
+    "post": { "id": 1, "title": "文章标题", "slug": "article-slug", "content": "Markdown 内容", "comment_count": 5 },
+    "adjacent": {
+      "prevPost": { "id": 2, "title": "上一篇", "slug": "prev-post" },
+      "nextPost": null
+    },
+    "recommended": [
+      { "id": 3, "title": "推荐文章", "slug": "recommended-post" }
+    ],
+    "commentCount": 5
+  }
+}
+```
+
+> 推荐为「按热度取 Top 20 后随机截断」，SQL 不再使用 `ORDER BY RANDOM()`。
+
 ### 创建文章
 
 ```
@@ -403,6 +455,28 @@ DELETE /api/posts/:id
 ```
 
 **需要认证**: 是 (管理员)
+
+### 定时发布 🆕
+
+```
+GET    /api/posts/:id/schedule
+PUT    /api/posts/:id/schedule
+DELETE /api/posts/:id/schedule
+```
+
+**需要认证**: 是（作者本人或管理员）；`GET` 返回 `{ "scheduledPublishAt": "ISO 时间或 null" }`。
+
+**设置请求体**:
+```json
+{ "publishAt": "2026-12-05T10:00:00.000Z" }
+```
+
+**规则**:
+- 只有 `status = "draft"` 的已保存文章可以定时；
+- `publishAt` 必须晚于当前时间至少 1 分钟，否则 `400 VALIDATION_ERROR`；
+- 同一篇文章重复设置会覆盖原定时（`post_schedules` 以 `post_id` 为主键）；
+- cron 每 15 分钟扫描到期项，把文章改为 `status = "published"`，`published_at` 取预定时间；
+- 手动把文章改成非草稿或删除时，定时记录会被清除。
 
 ### 验证文章密码
 
@@ -598,7 +672,7 @@ POST /api/posts/:id/history
 ### 获取阅读历史
 
 ```
-GET /api/posts/history
+GET /api/posts/reading-history
 ```
 
 **需要认证**: 是
@@ -608,6 +682,24 @@ GET /api/posts/history
 |------|------|------|
 | page | number | 页码 |
 | limit | number | 每页数量 |
+
+### 删除单条阅读历史 🆕
+
+```
+DELETE /api/posts/reading-history/:id
+```
+
+**需要认证**: 是；记录不属于当前用户或不存在统一返回 `404`。
+
+### 清空阅读历史 🆕
+
+```
+DELETE /api/posts/reading-history
+```
+
+**需要认证**: 是
+
+**响应**: `{ "success": true, "data": { "deleted": 12 } }`
 
 ### 搜索文章
 
@@ -621,6 +713,75 @@ GET /api/posts/search
 | q | string | 搜索关键词 |
 | page | number | 页码 |
 | limit | number | 每页数量 |
+
+---
+
+## 首页聚合接口 🆕
+
+### 获取首页数据
+
+```
+GET /api/home
+```
+
+一次返回首页首屏所需的文章列表与筛选元数据，替代原先「文章 + 分类 + 专栏 + 标签 + 热门」5 个独立请求。
+翻页/切换筛选仍使用 `GET /api/posts`，不重复拉取低频变化的元数据。
+
+**查询参数**（与 `GET /api/posts` 一致）:
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| page | number | 页码，默认 1 |
+| limit | number | 每页数量，默认 10，上限 `POST_CONSTANTS.MAX_PAGE_SIZE` |
+| category | string | 分类 slug |
+| tag | string | 标签 slug |
+| author | string | 作者用户名 |
+| sortBy | string | published_at / view_count / like_count / comment_count |
+| order | string | asc / desc |
+
+**响应**:
+```json
+{
+  "success": true,
+  "data": {
+    "posts": [{ "id": 1, "title": "文章标题", "slug": "article-slug" }],
+    "pagination": { "page": 1, "limit": 10, "total": 100, "totalPages": 10 },
+    "categories": [{ "id": 1, "name": "分类名", "slug": "category-slug" }],
+    "columns": [{ "id": 1, "name": "专栏名", "slug": "column-slug" }],
+    "tags": [{ "id": 1, "name": "标签名", "slug": "tag-slug" }],
+    "hotPosts": [{ "id": 2, "title": "热门文章", "slug": "hot-post" }]
+  }
+}
+```
+
+> 聚合为「全有或全无」：任一查询失败返回 500，前端整页重试，避免筛选栏半空。
+
+---
+
+## 订阅源接口 🆕 v1.5.0
+
+由 Worker 直接输出，不在 `/api` 前缀下；受 `feature_rss` 配置开关控制（关闭时返回 404 纯文本）。
+
+### RSS 2.0
+
+```
+GET /feed.xml
+```
+
+- `Content-Type: application/rss+xml; charset=utf-8`
+- 最近 20 篇公开已发布文章，`<description>` 使用文章摘要（不输出原始 Markdown）
+- 站点信息读取 `site_name` / `site_description`
+- `Cache-Control: public, max-age=600`
+
+### JSON Feed 1.1
+
+```
+GET /feed.json
+```
+
+- `Content-Type: application/feed+json; charset=utf-8`
+- 与 RSS 同数据源，字段见 [JSON Feed 1.1](https://www.jsonfeed.org/version/1.1/)
+
+前端 `index.html` 已注入两条 `<link rel="alternate">`，阅读器可自动发现。
 
 ---
 
@@ -1151,6 +1312,20 @@ POST /api/admin/notifications
 ```
 
 **需要认证**: 是 (管理员)
+
+### 数据导出 🆕
+
+```
+GET /api/admin/export?type=posts|comments|all
+```
+
+**需要认证**: 是 (管理员)
+
+- 响应为 JSON 附件（`Content-Disposition: attachment`），文件名 `blog-export-<type>-<日期>.json`
+- `posts`：文章 + `post_tags` + 分类/标签/专栏（用于还原关联）
+- `comments`：全部评论（含软删，便于恢复）
+- `all`：以上全部 + 用户（不含密码哈希）+ `site_config`
+- 单表最多导出 10000 行，超出时顶层 `truncated: true`
 
 **请求体**:
 ```json

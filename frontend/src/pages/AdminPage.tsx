@@ -70,6 +70,15 @@ export function AdminPage() {
   const [postsLoading, setPostsLoading] = useState(false);
   const [postsError, setPostsError] = useState('');
   const [showCreateForm, setShowCreateForm] = useState(false);
+
+  // 数据导出：管理员把 D1 数据导出为 JSON 备份（文章/评论/全部）
+  const [exportType, setExportType] = useState<'posts' | 'comments' | 'all'>('all');
+  const [exporting, setExporting] = useState(false);
+
+  // 文章筛选：status 走后端白名单过滤；keyword 只在点搜索/回车时提交，避免每次输入都打 D1
+  const [postStatus, setPostStatus] = useState<'all' | 'draft' | 'published' | 'archived'>('all');
+  const [postKeywordInput, setPostKeywordInput] = useState('');
+  const [postKeyword, setPostKeyword] = useState('');
   
   // 评论管理状态
   const [comments, setComments] = useState<any[]>([]);
@@ -128,7 +137,7 @@ export function AdminPage() {
     if (activeTab === 'posts' && !showCreateForm) {
       loadPosts();
     }
-  }, [activeTab, showCreateForm]);
+  }, [activeTab, showCreateForm, postStatus, postKeyword]);
   
   // 加载文章详情用于编辑
   const loadPostForEdit = async (postId: number) => {
@@ -154,7 +163,11 @@ export function AdminPage() {
       setPostsLoading(true);
       setPostsError('');
       
-      const response = await api.getAdminPosts({ limit: '100' });
+      const response = await api.getAdminPosts({
+        limit: '100',
+        ...(postStatus !== 'all' ? { status: postStatus } : {}),
+        ...(postKeyword ? { keyword: postKeyword } : {}),
+      });
       if (response.success && response.data) {
         const transformedPosts = (response.data.posts || []).map((post: any) => transformPost(post));
         setPosts(transformedPosts);
@@ -303,9 +316,28 @@ export function AdminPage() {
       setUsersLoading(false);
     }
   };
-  
 
-  
+  // 导出备份：后端返回 JSON 附件，这里转成 blob 触发浏览器下载
+  const handleExport = async () => {
+    try {
+      setExporting(true);
+      const blob = await api.exportData(exportType);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `blog-export-${exportType}-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      showSuccess('导出文件已开始下载');
+    } catch (err: any) {
+      showError(err?.message || '导出失败');
+    } finally {
+      setExporting(false);
+    }
+  };
+
   // 渲染不同的标签页内容
   const renderTabContent = () => {
     switch (activeTab) {
@@ -353,6 +385,52 @@ export function AdminPage() {
               </div>
             ) : (
               <div>
+                {/* 筛选条：文章多起来后只按创建时间倒序一屏 100 条无法定位，先补状态+关键词两个维度 */}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    setPostKeyword(postKeywordInput.trim());
+                  }}
+                  className="flex flex-wrap items-center gap-3 mb-4"
+                >
+                  <select
+                    value={postStatus}
+                    onChange={(e) => setPostStatus(e.target.value as typeof postStatus)}
+                    aria-label="按状态筛选文章"
+                    className="px-3 py-2 border border-border rounded-lg bg-background text-foreground text-sm"
+                  >
+                    <option value="all">全部状态</option>
+                    <option value="published">已发布</option>
+                    <option value="draft">草稿</option>
+                    <option value="archived">已归档</option>
+                  </select>
+                  <input
+                    type="search"
+                    value={postKeywordInput}
+                    onChange={(e) => setPostKeywordInput(e.target.value)}
+                    placeholder="搜索标题或摘要"
+                    aria-label="搜索文章标题或摘要"
+                    className="flex-1 min-w-[180px] px-3 py-2 border border-border rounded-lg bg-background text-foreground text-sm"
+                  />
+                  <button
+                    type="submit"
+                    className="px-4 py-2 bg-primary text-white rounded-lg text-sm hover:bg-primary/90"
+                  >
+                    搜索
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPostKeywordInput('');
+                      setPostKeyword('');
+                      setPostStatus('all');
+                    }}
+                    className="px-4 py-2 border border-border rounded-lg text-sm text-foreground hover:bg-muted"
+                  >
+                    重置
+                  </button>
+                </form>
+
                 {postsLoading ? (
                   <div className="text-center py-8">
                     <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
@@ -364,7 +442,9 @@ export function AdminPage() {
                   </div>
                 ) : posts.length === 0 ? (
                   <div className="text-center py-12 bg-muted rounded-lg">
-                    <p className="text-muted-foreground">还没有任何文章</p>
+                    <p className="text-muted-foreground">
+                      {postStatus !== 'all' || postKeyword ? '没有符合筛选条件的文章' : '还没有任何文章'}
+                    </p>
                   </div>
                 ) : (
                   <div className="space-y-4">
@@ -389,7 +469,11 @@ export function AdminPage() {
                                   ? 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400' 
                                   : 'bg-muted text-foreground dark:bg-card dark:text-muted-foreground'
                               }`}>
-                                {post.status === 'published' ? '已发布' : '草稿'}
+                                {post.status === 'published'
+                                  ? '已发布'
+                                  : post.status === 'archived'
+                                    ? '已归档'
+                                    : '草稿'}
                               </span>
                               {post.categoryName && (
                                 <span className="flex items-center gap-1">
@@ -750,9 +834,30 @@ export function AdminPage() {
     <div className="max-w-6xl mx-auto px-4 py-12">
       <div className="flex flex-col space-y-8">
         {/* 页面标题 */}
-        <div>
-          <h1 className="text-3xl font-bold text-foreground">管理后台</h1>
-          <p className="text-muted-foreground mt-2">欢迎回来，{user.displayName || user.username}</p>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h1 className="text-3xl font-bold text-foreground">管理后台</h1>
+            <p className="text-muted-foreground mt-2">欢迎回来，{user.displayName || user.username}</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <select
+              value={exportType}
+              onChange={(e) => setExportType(e.target.value as typeof exportType)}
+              aria-label="选择导出内容"
+              className="px-3 py-2 text-sm border border-border rounded-lg bg-background text-foreground"
+            >
+              <option value="all">全部数据</option>
+              <option value="posts">仅文章</option>
+              <option value="comments">仅评论</option>
+            </select>
+            <button
+              onClick={handleExport}
+              disabled={exporting}
+              className="px-4 py-2 text-sm bg-primary text-primary-foreground rounded-lg hover:opacity-90 transition-opacity disabled:opacity-50"
+            >
+              {exporting ? '导出中...' : '导出数据'}
+            </button>
+          </div>
         </div>
         
         {/* 导航标签页 */}

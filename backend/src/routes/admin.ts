@@ -19,6 +19,8 @@ import { requireAuth, requireAdmin } from '../middleware/auth';
 import { createLogger } from '../middleware/requestLogger';
 import { safeParseInt } from '../utils/validation';
 import { AdminService } from '../services/adminService';
+import { ExportService, type ExportType } from '../services/exportService';
+import { ValidationError } from '../utils/errors';
 import { PAGINATION_CONSTANTS } from '../config/constants';
 
 export const adminRoutes = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -224,4 +226,33 @@ adminRoutes.get('/settings', requireAdmin, async (c) => {
     logger.error('Get settings error', error);
     return c.json(errorResponse('Failed to fetch settings', 'An error occurred while fetching settings'), 500);
   }
+});
+
+/**
+ * GET /api/admin/export?type=posts|comments|all
+ * 导出 JSON 备份。响应带 Content-Disposition，浏览器直接落到下载目录。
+ * 用 c.body 而不是 c.json：需要保留缩进与附件头，且前端按 blob 处理。
+ */
+adminRoutes.get('/export', requireAdmin, async (c) => {
+  const logger = createLogger(c);
+
+  const type = (c.req.query('type') || 'all') as ExportType;
+  if (type !== 'posts' && type !== 'comments' && type !== 'all') {
+    throw new ValidationError('Unsupported export type');
+  }
+
+  const data = await ExportService.exportData(c.env.DB, type);
+  const filename = `blog-export-${type}-${new Date().toISOString().slice(0, 10)}.json`;
+
+  logger.info('Data exported', {
+    type,
+    truncated: data.truncated,
+    posts: data.posts?.length,
+    comments: data.comments?.length,
+  });
+
+  return c.body(JSON.stringify(data, null, 2), 200, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Disposition': `attachment; filename="${filename}"`,
+  });
 });

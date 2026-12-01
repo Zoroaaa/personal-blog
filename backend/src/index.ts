@@ -23,10 +23,14 @@ import { configRoutes } from './routes/config';
 import { notificationRoutes } from './routes/notifications';
 import { adminNotificationRoutes } from './routes/adminNotifications';
 import { messageRoutes } from './routes/messages';
+import { homeRoutes } from './routes/home';
 import { userRoutes } from './routes/users';
 import { userNotificationSettingsRoutes } from './routes/users/notificationSettings';
 import { messageSettingsRoutes } from './routes/users/messageSettings';
 import { SeoService } from './services/seoService';
+import { FeedService } from './services/feedService';
+import { ScheduleService } from './services/scheduleService';
+import { isFeatureEnabled, getConfigValue } from './services/configService';
 
 import { requestLogger } from './middleware/requestLogger';
 import { rateLimit } from './middleware/rateLimit';
@@ -92,7 +96,15 @@ app.use('*', async (c, next) => {
 // ============= 全局中间件 =============
 
 // 1. 请求日志
-app.use('*', logger());
+// hono/logger 与 requestLogger 输出重叠，生产环境关掉前者（每个请求省两行日志）；
+// 开发环境保留，本地调试时能看到「进入 → 完成」两行。env 只在请求期可见，故按请求判断。
+const honoRequestLogger = logger();
+app.use('*', (c, next) => {
+  if (c.env?.ENVIRONMENT === 'development') {
+    return honoRequestLogger(c, next);
+  }
+  return next();
+});
 app.use('*', requestLogger);
 
 // 2. CORS配置 (修复: 使用环境变量替代硬编码)
@@ -292,6 +304,11 @@ app.get('/api/health', (c) => {
 app.route('/api/auth', authRoutes);
 
 /**
+ * 首页聚合路由（文章列表 + 分类 + 专栏 + 标签 + 热门一次返回）
+ */
+app.route('/api/home', homeRoutes);
+
+/**
  * 文章相关路由
  */
 app.route('/api/posts', postRoutes);
@@ -391,6 +408,50 @@ app.get('/sitemap.xml', async (c) => {
   return c.body(xml, 200, {
     'Content-Type': 'application/xml; charset=utf-8',
     'Cache-Control': 'public, max-age=3600',
+  });
+});
+
+// ============= RSS / JSON Feed =============
+// feature_rss 关闭时返回 404（与前端配置开关保持一致）；
+// 不做 KV 缓存，避免发文章后订阅源长时间不更新（见 feedService 文件头）。
+
+app.get('/feed.xml', async (c) => {
+  if (!(await isFeatureEnabled(c.env, 'feature_rss'))) {
+    return c.text('RSS feed is disabled', 404);
+  }
+  const baseUrl = (c.env.FRONTEND_URL || new URL(c.req.url).origin).replace(/\/$/, '');
+  const [siteName, siteDescription, posts] = await Promise.all([
+    getConfigValue(c.env, 'site_name', '个人博客'),
+    getConfigValue(c.env, 'site_description', ''),
+    FeedService.getLatestPosts(c.env.DB, 20),
+  ]);
+  const xml = FeedService.buildRssXml(posts, baseUrl, {
+    name: String(siteName),
+    description: String(siteDescription),
+  });
+  return c.body(xml, 200, {
+    'Content-Type': 'application/rss+xml; charset=utf-8',
+    'Cache-Control': 'public, max-age=600',
+  });
+});
+
+app.get('/feed.json', async (c) => {
+  if (!(await isFeatureEnabled(c.env, 'feature_rss'))) {
+    return c.text('JSON feed is disabled', 404);
+  }
+  const baseUrl = (c.env.FRONTEND_URL || new URL(c.req.url).origin).replace(/\/$/, '');
+  const [siteName, siteDescription, posts] = await Promise.all([
+    getConfigValue(c.env, 'site_name', '个人博客'),
+    getConfigValue(c.env, 'site_description', ''),
+    FeedService.getLatestPosts(c.env.DB, 20),
+  ]);
+  const json = FeedService.buildJsonFeed(posts, baseUrl, {
+    name: String(siteName),
+    description: String(siteDescription),
+  });
+  return c.body(json, 200, {
+    'Content-Type': 'application/feed+json; charset=utf-8',
+    'Cache-Control': 'public, max-age=600',
   });
 });
 
@@ -541,6 +602,12 @@ const scheduled: ExportedHandlerScheduledHandler<Env> = async (event, env, ctx) 
   const isDailyCleanup = now.getUTCHours() === 8 && now.getUTCMinutes() < 15;
 
   try {
+    // 定时发布先跑：不依赖邮件队列，越早执行越接近预定发布时间
+    const publishedCount = await ScheduleService.publishDue(env.DB);
+    if (publishedCount > 0) {
+      sysLogger.info(`Scheduled publishing: ${publishedCount} post(s) published`);
+    }
+
     // 汇总队列按 scheduled_at 到期时间驱动，两类都扫一遍，未到期项不会被发送
     for (const digestType of ['daily', 'weekly'] as const) {
       const result = await processDigestQueue(env.DB, env, digestType);

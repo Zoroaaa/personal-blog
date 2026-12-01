@@ -13,7 +13,7 @@ compatibility_flags = ["assets_navigation_prefers_asset_serving"]
 directory = "../frontend/dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
-run_worker_first = ["/api/*", "/posts/*", "/sitemap.xml"]
+run_worker_first = ["/api/*", "/posts/*", "/sitemap.xml", "/feed.xml", "/feed.json"]
 
 
 # D1 数据库

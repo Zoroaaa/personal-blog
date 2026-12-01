@@ -360,7 +360,7 @@ export class PostService {
 
 | 表名 | 说明 | 主要字段 |
 |------|------|---------|
-> 以 `database/schema-v1.1-base.sql` + `v1.3` + `v1.4` 的实际 CREATE TABLE 为准（共 21 张表，含 FTS 虚拟表）。
+> 以 `database/schema-v1.1-base.sql` + `v1.3` + `v1.4` + `v1.5` 的实际 CREATE TABLE 为准（共 22 张表，含 FTS 虚拟表）。
 
 | 表名 | 用途 | 关键字段 |
 | --- | --- | --- |
@@ -385,6 +385,7 @@ export class PostService {
 | message_settings | 私信设置 | id, user_id, email_notification, respect_dnd, allow_strangers |
 | email_digest_queue | 邮件汇总队列 | id, user_id, notification_id, digest_type, scheduled_at, is_sent |
 | refresh_tokens | 刷新令牌 | id, user_id, token_hash, expires_at, revoked_at |
+| post_schedules | 定时发布（post_id 主键，cron 到点改 posts.status） | post_id, publish_at, created_by, created_at |
 
 ### 核心表设计
 
@@ -465,6 +466,7 @@ CREATE INDEX idx_users_github_id ON users(github_id);
 | v1.3 | schema-v1.3-notification-messaging.sql | 通知和私信系统 |
 | v1.4 | migration-v1.4-message-recall.sql | 消息撤回功能 |
 | v1.9 | migration-v1.9-post-pinning.sql | 文章置顶功能 |
+| v1.5 | schema-v1.5-scheduled-publish.sql | 定时发布（post_schedules 表，cron 发布） |
 
 ---
 

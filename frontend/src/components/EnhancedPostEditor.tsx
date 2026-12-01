@@ -31,6 +31,7 @@ import { DocumentDropZone, ImportProgress } from './post-editor/DocumentDropZone
 import { EditorToolbar } from './post-editor/EditorToolbar';
 import { MarkdownEditorPane } from './post-editor/MarkdownEditorPane';
 import { PublishSettings, type PostStatus, type PostVisibility } from './post-editor/PublishSettings';
+import { SchedulePublish } from './post-editor/SchedulePublish';
 import { EditorActions } from './post-editor/EditorActions';
 
 interface PostEditorProps {
@@ -474,6 +475,9 @@ export function EnhancedPostEditor({ postId, onSave, onCancel }: PostEditorProps
           onToggleShowPassword={() => setShowPassword(!showPassword)}
           postId={postId}
         />
+
+        {/* 定时发布：仅编辑已保存的草稿时显示 */}
+        <SchedulePublish postId={postId} status={status} />
 
         {/* 操作按钮 */}
         <EditorActions
