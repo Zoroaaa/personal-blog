@@ -2,7 +2,7 @@
  * 博客系统后端API - 主入口文件
  * 
  * @author 博客系统
- * @version 3.1.0
+ * @version 1.5.0
  * @created 2024-01-01
  * @updated 2026-02-18 - 优化环境变量验证逻辑
  */

@@ -796,7 +796,7 @@ export const APP_CONSTANTS = {
    * API 版本号
    * 用于 API 版本管理和兼容性处理
    */
-  API_VERSION: '3.1.0',
+  API_VERSION: '1.5.0',
 
   /**
    * 跳过环境检查的路径
