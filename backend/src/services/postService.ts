@@ -68,6 +68,19 @@ export interface PostListQuery {
   order?: 'asc' | 'desc';
 }
 
+/**
+ * 后台文章列表查询。与公开列表分开的原因：后台要能看草稿/归档并按关键词检索，
+ * 公开列表永远只返回 published，混用一个类型容易让筛选条件从后台漏到前台。
+ */
+export interface AdminPostListQuery {
+  page?: number;
+  limit?: number;
+  /** draft / published / archived；其它值按「全部」处理 */
+  status?: string;
+  /** 只匹配标题与摘要：正文 LIKE 代价高，且后台列表不展示正文 */
+  keyword?: string;
+}
+
 export interface CreatePostRequest {
   title: string;
   content: string;
@@ -174,8 +187,23 @@ function extractFilenameFromUrl(url: string): string | null {
  * 会让分页 total 虚高。所有对外可见的文章查询都用这个函数拼条件，禁止再手写。
  * 用 EXISTS 而非 JOIN：调用方不一定 join users（相邻/推荐/热榜就没有 join），两种场景都适用。
  */
-function buildPostVisibilityWhere(alias: string = 'p'): string {
+export function buildPostVisibilityWhere(alias: string = 'p'): string {
   return `${alias}.deleted_at IS NULL AND EXISTS (SELECT 1 FROM users au WHERE au.id = ${alias}.author_id AND au.deleted_at IS NULL)`;
+}
+
+/**
+ * 推荐候选池大小。推荐只需要 5 条，取 20 条足以保证「每次看着不一样」，
+ * 再大只是把排序成本转移到 D1（原 ORDER BY RANDOM() 的代价就在这里）。
+ */
+const RECOMMENDED_POOL_SIZE = 20;
+
+/** Fisher-Yates 原地打散；推荐结果的随机性从 SQL 移到内存，避免全表随机排序。 */
+function shuffleInPlace<T>(items: T[]): T[] {
+  for (let i = items.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [items[i], items[j]] = [items[j], items[i]];
+  }
+  return items;
 }
 
 export class PostService {
@@ -290,11 +318,31 @@ export class PostService {
 
   static async getAdminPostList(
     db: any,
-    query: PostListQuery
+    query: AdminPostListQuery
   ): Promise<{ success: boolean; posts?: any[]; pagination?: any }> {
     const page = Math.max(1, query.page || 1);
     const limit = Math.min(POST_CONSTANTS.MAX_PAGE_SIZE, Math.max(1, query.limit || POST_CONSTANTS.DEFAULT_PAGE_SIZE));
     const offset = (page - 1) * limit;
+
+    // status 走白名单：非法值不能拼进 SQL，也不能被当成「全部」静默兜底给前端造成误导
+    const allowedStatuses = ['draft', 'published', 'archived'];
+    const status = query.status && allowedStatuses.includes(query.status) ? query.status : undefined;
+    const keyword = query.keyword?.trim();
+
+    // 列表与 count 共用同一份 where + 参数，避免筛选后分页 total 虚高
+    let where = buildPostVisibilityWhere('p');
+    const filterParams: any[] = [];
+
+    if (status) {
+      where += ' AND p.status = ?';
+      filterParams.push(status);
+    }
+
+    if (keyword) {
+      const searchTerm = `%${keyword}%`;
+      where += ' AND (p.title LIKE ? OR p.summary LIKE ?)';
+      filterParams.push(searchTerm, searchTerm);
+    }
 
     const { results } = await db.prepare(`
       SELECT ${POST_LIST_COLUMNS}, p.status, p.updated_at
@@ -302,16 +350,15 @@ export class PostService {
       LEFT JOIN users u ON p.author_id = u.id
       LEFT JOIN categories c ON p.category_id = c.id
       LEFT JOIN columns col ON p.column_id = col.id
-      WHERE ${buildPostVisibilityWhere('p')}
+      WHERE ${where}
       ORDER BY p.created_at DESC
       LIMIT ? OFFSET ?
-    `).bind(limit, offset).all();
+    `).bind(...filterParams, limit, offset).all();
 
-    // count 必须与列表查询同一份可见性条件（buildPostVisibilityWhere），
-    // 否则被删作者的帖子会「列表看不到、total 里算着」，分页 total 虚高。
+    // count 必须与列表查询同一份条件（含筛选），否则被删作者/筛选结果会让分页 total 虚高。
     const countResult = await db.prepare(
-      `SELECT COUNT(*) as total FROM posts p WHERE ${buildPostVisibilityWhere('p')}`
-    ).first() as TotalResult | null;
+      `SELECT COUNT(*) as total FROM posts p WHERE ${where}`
+    ).bind(...filterParams).first() as TotalResult | null;
     const total = countResult?.total || 0;
 
     const postsWithTags = await attachTagsToPosts(db, results);
@@ -990,9 +1037,16 @@ export class PostService {
       )
     ];
 
+    // 手动改成非草稿后原定时失效：删掉定时行，前端「已定时」状态即时消失；
+    // cron 的残留清理只是兜底（覆盖历史数据与异常路径）
+    if (status && status !== 'draft') {
+      statements.push(
+        db.prepare('DELETE FROM post_schedules WHERE post_id = ?').bind(postId)
+      );
+    }
+
     if (tags && Array.isArray(tags)) {
       const newTagIds = [...new Set(tags.filter(id => id != null))];
-
       const { results: existingTags } = await db.prepare(
         'SELECT tag_id FROM post_tags WHERE post_id = ?'
       ).bind(postId).all() as { results: { tag_id: number }[] };
@@ -1364,12 +1418,37 @@ export class PostService {
     };
   }
 
+  /**
+   * 删除单条阅读历史。where 带 user_id，防止猜到别人的记录 id 删除他人数据。
+   * 记录不存在/不属于当前用户都返回 404，不区分——避免暴露他人记录是否存在。
+   */
+  static async deleteReadingHistoryItem(
+    db: any,
+    userId: number,
+    historyId: string
+  ): Promise<{ success: boolean; message?: string; statusCode?: 200 | 204 | 400 | 401 | 403 | 404 | 409 | 500 | 503 }> {
+    const result = await db
+      .prepare('DELETE FROM reading_history WHERE id = ? AND user_id = ?')
+      .bind(historyId, userId)
+      .run();
+
+    if (!(result?.meta?.changes ?? 0)) {
+      return { success: false, message: 'Reading history record not found', statusCode: 404 };
+    }
+    return { success: true };
+  }
+
+  /** 清空当前用户的全部阅读历史；返回实际删除行数 */
+  static async clearReadingHistory(db: any, userId: number): Promise<{ success: boolean; deleted: number }> {
+    const result = await db.prepare('DELETE FROM reading_history WHERE user_id = ?').bind(userId).run();
+    return { success: true, deleted: result?.meta?.changes ?? 0 };
+  }
+
   static async getFavorites(
     db: any,
     userId: number,
     query: PostListQuery
-  ): Promise<{ success: boolean; posts?: any[]; pagination?: any }> {
-    const page = Math.max(1, query.page || 1);
+  ): Promise<{ success: boolean; posts?: any[]; pagination?: any }> {    const page = Math.max(1, query.page || 1);
     const limit = Math.min(POST_CONSTANTS.MAX_PAGE_SIZE, Math.max(1, query.limit || POST_CONSTANTS.DEFAULT_PAGE_SIZE));
     const offset = (page - 1) * limit;
 
@@ -1490,6 +1569,15 @@ export class PostService {
     };
   }
 
+  /**
+   * 推荐文章：先按「热度」取每个候选来源的 Top N，再在内存里打散后截断。
+   *
+   * 为什么不再用 ORDER BY RANDOM()：RANDOM() 让 SQLite 无法在 LIMIT 时用有界排序，
+   * 必须对候选集逐行求随机值后再全量排序；文章量变大后每次详情页都要付这份成本。
+   * 改成「按热度表达式排序 + LIMIT」后走 Top-N 有界排序，再在 JS 里打散，
+   * 随机性保持不变（每次请求结果不同）。
+   * RECOMMENDED_POOL_SIZE 决定打散池大小：太小推荐会重复，太大又把排序成本吃回来。
+   */
   static async getRecommendedPosts(
     db: any,
     postId: number,
@@ -1510,38 +1598,49 @@ export class PostService {
     `).bind(postId).all() as { results: { tag_id: number }[] };
     const tagIds = (tagResult.results || []).map((t) => t.tag_id);
 
+    // 池大小至少覆盖请求量，且不超过列表上限，避免 ?limit=100000 拉全表
+    const poolSize = Math.min(
+      POST_CONSTANTS.MAX_PAGE_SIZE,
+      Math.max(limit, RECOMMENDED_POOL_SIZE)
+    );
+    const scoreOrder = 'ORDER BY (p.view_count * 1 + p.like_count * 3) DESC, p.published_at DESC';
+
     let candidates: any[] = [];
 
     if (currentPost.column_id) {
       const columnPosts = await db.prepare(`
         SELECT id, title, slug, summary, cover_image, view_count, like_count, published_at
         FROM posts p
-        WHERE column_id = ? AND id != ? AND status = 'published' AND visibility = 'public' AND ${buildPostVisibilityWhere('p')}
-        ORDER BY RANDOM() LIMIT ?
-      `).bind(currentPost.column_id, postId, limit).all() as { results: any[] };
-      candidates = candidates.concat(columnPosts.results || []);
+        WHERE p.column_id = ? AND p.id != ? AND p.status = 'published' AND p.visibility = 'public' AND ${buildPostVisibilityWhere('p')}
+        ${scoreOrder} LIMIT ?
+      `).bind(currentPost.column_id, postId, poolSize).all() as { results: any[] };
+      candidates = candidates.concat(shuffleInPlace(columnPosts.results || []));
     }
 
     if (tagIds.length > 0 && candidates.length < limit) {
+      // 用 EXISTS 代替 JOIN + DISTINCT：DISTINCT 下 ORDER BY 热度表达式在部分 SQLite
+      // 版本会要求表达式出现在结果列里，EXISTS 既保证一篇文章一行，也不影响排序。
       const tagPosts = await db.prepare(`
-        SELECT DISTINCT p.id, p.title, p.slug, p.summary, p.cover_image, p.view_count, p.like_count, p.published_at
+        SELECT p.id, p.title, p.slug, p.summary, p.cover_image, p.view_count, p.like_count, p.published_at
         FROM posts p
-        JOIN post_tags pt ON p.id = pt.post_id
-        WHERE pt.tag_id IN (${tagIds.map(() => '?').join(',')})
-          AND p.id != ? AND p.status = 'published' AND p.visibility = 'public' AND ${buildPostVisibilityWhere('p')}
-        ORDER BY RANDOM() LIMIT ?
-      `).bind(...tagIds, postId, limit - candidates.length).all() as { results: any[] };
-      candidates = candidates.concat(tagPosts.results || []);
+        WHERE p.id != ? AND p.status = 'published' AND p.visibility = 'public' AND ${buildPostVisibilityWhere('p')}
+          AND EXISTS (
+            SELECT 1 FROM post_tags pt
+            WHERE pt.post_id = p.id AND pt.tag_id IN (${tagIds.map(() => '?').join(',')})
+          )
+        ${scoreOrder} LIMIT ?
+      `).bind(postId, ...tagIds, poolSize).all() as { results: any[] };
+      candidates = candidates.concat(shuffleInPlace(tagPosts.results || []));
     }
 
     if (currentPost.category_id && candidates.length < limit) {
       const categoryPosts = await db.prepare(`
         SELECT id, title, slug, summary, cover_image, view_count, like_count, published_at
         FROM posts p
-        WHERE category_id = ? AND id != ? AND status = 'published' AND visibility = 'public' AND ${buildPostVisibilityWhere('p')}
-        ORDER BY RANDOM() LIMIT ?
-      `).bind(currentPost.category_id, postId, limit - candidates.length).all() as { results: any[] };
-      candidates = candidates.concat(categoryPosts.results || []);
+        WHERE p.category_id = ? AND p.id != ? AND p.status = 'published' AND p.visibility = 'public' AND ${buildPostVisibilityWhere('p')}
+        ${scoreOrder} LIMIT ?
+      `).bind(currentPost.category_id, postId, poolSize).all() as { results: any[] };
+      candidates = candidates.concat(shuffleInPlace(categoryPosts.results || []));
     }
 
     const uniquePosts = candidates.filter((post, index, self) =>

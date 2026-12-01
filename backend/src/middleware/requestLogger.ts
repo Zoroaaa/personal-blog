@@ -1,14 +1,12 @@
 /**
  * 请求日志中间件
- * 
+ *
  * 功能：
- * - 记录所有API请求的详细信息
- * - 包含请求ID用于追踪
- * - 记录响应时间和状态
- * - 记录用户信息（如果已认证）
- * - 支持结构化日志
- * 
- * @version 2.0.0
+ * - 为每个请求生成 requestId（写入 X-Request-ID）
+ * - 记录响应状态与耗时，4xx/5xx 保留最小可定位字段
+ * - 开发环境额外输出请求明细
+ *
+ * @version 2.1.0
  * @author 博客系统
  * @created 2024-01-01
  */
@@ -38,6 +36,12 @@ function getClientIP(c: Context): string {
 
 /**
  * 请求日志中间件
+ *
+ * 降噪原则（W7）：
+ * - 生产环境成功请求不打印逐条日志（hono/logger 已在此环境关闭），只有 4xx/5xx 留痕；
+ * - 4xx/5xx 只记 requestId/method/path/status/duration，不落 query/IP/UA 全量对象，
+ *   stack 只随 5xx 异常输出，避免日志体积被污染；
+ * - 开发环境保留完整信息，便于本地排查。
  */
 export async function requestLogger(c: AppContext, next: Next) {
   // 生成请求ID
@@ -47,23 +51,15 @@ export async function requestLogger(c: AppContext, next: Next) {
 
   // 记录请求开始时间
   const startTime = Date.now();
+  const isDev = c.env?.ENVIRONMENT === 'development';
 
-  // 收集请求信息
-  const requestInfo = {
-    requestId,
-    method: c.req.method,
-    path: c.req.path,
-    query: c.req.query(),
-    ip: getClientIP(c),
-    userAgent: c.req.header('User-Agent'),
-    referer: c.req.header('Referer'),
-    timestamp: new Date().toISOString()
-  };
-
-  // 记录请求开始（开发环境）
-  if (c.env?.ENVIRONMENT === 'development') {
-    console.log('=== Request Start ===');
-    console.log(JSON.stringify(requestInfo, null, 2));
+  // 开发环境记录请求开始（单行，避免多行 JSON 淹没控制台）
+  if (isDev) {
+    console.log(`[request] ${c.req.method} ${c.req.path}`, {
+      requestId,
+      query: c.req.query(),
+      ip: getClientIP(c),
+    });
   }
 
   try {
@@ -72,48 +68,48 @@ export async function requestLogger(c: AppContext, next: Next) {
 
     // 计算响应时间
     const duration = Date.now() - startTime;
-
-    // 获取用户信息（如果存在）
+    const status = c.res.status;
     const user = c.get('user');
 
-    // 记录响应信息
-    const responseInfo = {
-      ...requestInfo,
-      status: c.res.status,
-      duration: `${duration}ms`,
-      userId: user?.userId,
-      username: user?.username
-    };
-
-    // 根据状态码使用不同的日志级别
-    if (c.res.status >= 500) {
-      console.error('=== Request Error ===');
-      console.error(JSON.stringify(responseInfo, null, 2));
-    } else if (c.res.status >= 400) {
-      console.warn('=== Request Warning ===');
-      console.warn(JSON.stringify(responseInfo, null, 2));
-    } else if (c.env?.ENVIRONMENT === 'development') {
-      console.log('=== Request Complete ===');
-      console.log(JSON.stringify(responseInfo, null, 2));
+    // 根据状态码使用不同的日志级别；成功请求只在开发环境输出
+    if (status >= 500) {
+      console.error(JSON.stringify({
+        level: 'error',
+        requestId,
+        method: c.req.method,
+        path: c.req.path,
+        status,
+        duration: `${duration}ms`,
+        userId: user?.userId,
+      }));
+    } else if (status >= 400) {
+      console.warn(JSON.stringify({
+        level: 'warn',
+        requestId,
+        method: c.req.method,
+        path: c.req.path,
+        status,
+        duration: `${duration}ms`,
+      }));
+    } else if (isDev) {
+      console.log(`[request] ${c.req.method} ${c.req.path} -> ${status} (${duration}ms)`, {
+        requestId,
+        userId: user?.userId,
+      });
     }
-
-    // 在生产环境，可以将日志发送到日志服务
-    // 例如：Cloudflare Analytics Engine, Logflare等
-    if (c.env?.ENVIRONMENT === 'production') {
-      // 可以在这里添加发送到外部日志服务的代码
-      // await sendToLogService(responseInfo);
-    }
-
   } catch (error) {
-    // 记录错误
+    // 记录错误（仅异常路径带 stack）
     const duration = Date.now() - startTime;
-    console.error('=== Request Exception ===');
-    console.error({
-      ...requestInfo,
+    console.error(JSON.stringify({
+      level: 'error',
+      requestId,
+      method: c.req.method,
+      path: c.req.path,
+      status: 500,
       duration: `${duration}ms`,
-      error: error instanceof Error ? error.message : String(error),
-      stack: error instanceof Error ? error.stack : undefined
-    });
+      message: error instanceof Error ? error.message : String(error),
+      stack: error instanceof Error ? error.stack : undefined,
+    }));
 
     // 重新抛出错误，让全局错误处理器处理
     throw error;
@@ -122,26 +118,33 @@ export async function requestLogger(c: AppContext, next: Next) {
 
 /**
  * 结构化日志工具类
+ *
+ * info/debug 只在 verbose（开发环境）输出：路由层的「成功日志」在线上就是每个请求一行，
+ * 与 requestLogger 重复且淹没真正的错误；warn/error 始终输出。
  */
 export class Logger {
   private context: Record<string, any>;
+  private verbose: boolean;
 
-  constructor(context: Record<string, any> = {}) {
+  constructor(context: Record<string, any> = {}, verbose: boolean = true) {
     this.context = context;
+    this.verbose = verbose;
   }
 
   /**
    * 添加上下文信息
    */
   with(key: string, value: any): Logger {
-    return new Logger({ ...this.context, [key]: value });
+    return new Logger({ ...this.context, [key]: value }, this.verbose);
   }
 
   /**
    * 记录信息级别日志
    */
   info(message: string, data?: any) {
-    this.log('INFO', message, data);
+    if (this.verbose) {
+      this.log('INFO', message, data);
+    }
   }
 
   /**
@@ -165,7 +168,9 @@ export class Logger {
    * 记录调试级别日志
    */
   debug(message: string, data?: any) {
-    this.log('DEBUG', message, data);
+    if (this.verbose) {
+      this.log('DEBUG', message, data);
+    }
   }
 
   /**
@@ -180,19 +185,24 @@ export class Logger {
       ...data
     };
 
+    // 开发环境缩进便于阅读，生产环境单行 JSON 节省日志体积
+    const payload = this.verbose
+      ? JSON.stringify(logEntry, null, 2)
+      : JSON.stringify(logEntry);
+
     // 根据级别选择console方法
     switch (level) {
       case 'ERROR':
-        console.error(JSON.stringify(logEntry, null, 2));
+        console.error(payload);
         break;
       case 'WARN':
-        console.warn(JSON.stringify(logEntry, null, 2));
+        console.warn(payload);
         break;
       case 'DEBUG':
-        console.debug(JSON.stringify(logEntry, null, 2));
+        console.debug(payload);
         break;
       default:
-        console.log(JSON.stringify(logEntry, null, 2));
+        console.log(payload);
     }
   }
 }
@@ -209,7 +219,7 @@ export function createLogger(c: AppContext): Logger {
     userId: user?.userId,
     path: c.req.path,
     method: c.req.method
-  });
+  }, c.env?.ENVIRONMENT === 'development');
 }
 
 /**

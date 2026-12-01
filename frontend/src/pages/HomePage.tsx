@@ -11,8 +11,9 @@
  * @created 2024-01-01
  */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { NotificationCarousel } from '../components/NotificationCarousel';
+import { useToast } from '../components/Toast';
 import { SEO } from '../components/SEO';
 import { HomeSidebar } from '../components/home/HomeSidebar';
 import { HotPostsCarousel } from '../components/home/HotPostsCarousel';
@@ -27,10 +28,11 @@ export function HomePage() {
     posts,
     loading,
     error,
+    metaError,
     page,
     setPage,
     totalPages,
-    loadPosts,
+    reload,
     categories,
     columns,
     tags,
@@ -49,6 +51,16 @@ export function HomePage() {
     sortBy,
     handleSortChange,
   } = useHomeData();
+
+  const { showError } = useToast();
+
+  // 辅助数据（分类/专栏/标签/热门）降级不影响文章流，用 toast 告知一次，
+  // 避免筛选栏空着被误认为「本来就没有数据」
+  useEffect(() => {
+    if (metaError) {
+      showError(metaError);
+    }
+  }, [metaError, showError]);
 
   // 移动端侧边栏展开状态
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -169,7 +181,7 @@ export function HomePage() {
                 hasFilters={hasFilters}
                 page={page}
                 totalPages={totalPages}
-                onRetry={loadPosts}
+                onRetry={reload}
                 onClearFilters={clearFilters}
                 onPageChange={setPage}
               />

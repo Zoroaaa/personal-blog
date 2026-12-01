@@ -15,6 +15,7 @@
 import { useEffect } from 'react';
 import { useNotificationStore } from '../stores/notificationStore';
 import { useAuthStore } from '../stores/authStore';
+import { registerUnreadPollingTask } from '../utils/unreadPolling';
 
 interface NotificationBadgeProps {
   className?: string;
@@ -23,22 +24,17 @@ interface NotificationBadgeProps {
 
 export default function NotificationBadge({ className = '', onNavigate }: NotificationBadgeProps) {
   const { isAuthenticated } = useAuthStore();
-  const { unreadCount, fetchUnreadCount } = useNotificationStore();
+  const { unreadCount } = useNotificationStore();
 
-  // 定期获取未读数
+  // 未读刷新交给全局单一轮询（与私信未读共用 tick + 页面隐藏暂停），
+  // 不再在组件内单独起 setInterval，否则同一时刻会有多个定时器重复打接口。
   useEffect(() => {
     if (!isAuthenticated) return;
 
-    // 初始获取
-    fetchUnreadCount();
-
-    // 每30秒刷新一次
-    const interval = setInterval(() => {
-      fetchUnreadCount();
-    }, 30000);
-
-    return () => clearInterval(interval);
-  }, [isAuthenticated, fetchUnreadCount]);
+    return registerUnreadPollingTask(() => {
+      useNotificationStore.getState().fetchUnreadCount();
+    });
+  }, [isAuthenticated]);
 
   if (!isAuthenticated) {
     return null;

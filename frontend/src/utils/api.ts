@@ -29,6 +29,7 @@ import type {
   Comment,
   Category,
   Tag,
+  Column,
   CreatePostRequest,
   UpdatePostRequest,
   CreateCommentRequest,
@@ -40,11 +41,34 @@ import type {
   CommentQueryParams
 } from '../types';
 import { useAuthStore } from '../stores/authStore';
+import { getUserErrorMessage } from './errorMessages';
 
 // ============= 配置 =============
 
 const API_URL = import.meta?.env?.VITE_API_URL || '/api';
 const isDevelopment = import.meta?.env?.DEV;
+
+// ============= 错误类型 =============
+
+/**
+ * 结构化 API 错误。
+ *
+ * 为什么不再裸抛 Error：调用方需要区分「401 会话失效」「429 限流」「网络断开」，
+ * 也需要把后端 code 映射成中文文案。status=0 表示请求未到达服务器（网络/超时）。
+ */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  readonly requestId?: string | null;
+
+  constructor(message: string, status: number, code?: string, requestId?: string | null) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.requestId = requestId;
+  }
+}
 
 
 // ============= 核心请求函数 =============
@@ -116,9 +140,11 @@ export async function apiRequest<T = any>(
     try {
       data = await response.json();
     } catch (e) {
-      throw new Error('服务器返回的数据格式不正确');
+      throw new ApiError('服务器返回的数据格式不正确，请稍后重试', response.status);
     }
-    
+
+    const requestId = response.headers.get('X-Request-ID');
+
     // 处理HTTP错误
     if (!response.ok) {
       // Token过期：先尝试静默刷新一次，成功后重试原请求，失败再登出
@@ -128,23 +154,48 @@ export async function apiRequest<T = any>(
           return apiRequest<T>(endpoint, options, true);
         }
         handleUnauthorized();
-        throw new Error(data.error || data.message || '登录已过期，请重新登录');
+        throw new ApiError('登录已过期，请重新登录', 401, 'TOKEN_EXPIRED', requestId);
       }
 
       // 刷新接口本身返回 401，或重试后仍 401：登出
       if (response.status === 401) {
         handleUnauthorized();
       }
-      
-      throw new Error(data.error || data.message || '请求失败');
+
+      // 文案优先取 code/status 映射；后端英文 message 只作为最后的结构化输入，不透出
+      throw new ApiError(
+        getUserErrorMessage({
+          status: response.status,
+          code: data.code,
+          // 后端 message 只在是中文时才被采用（见 errorMessages），英文诊断信息不会进 UI
+          message: data.message || data.error,
+        }),
+        response.status,
+        data.code,
+        requestId
+      );
     }
     
     return data;
     
   } catch (error) {
+    // 已结构化的错误直接透传，避免二次包装
+    if (error instanceof ApiError) {
+      throw error;
+    }
+
+    // 超时/主动取消（AbortController）
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw new ApiError('请求超时，请稍后重试', 0);
+    }
+
     // 网络错误
     if (error instanceof TypeError && error.message === 'Failed to fetch') {
-      throw new Error('无法连接到服务器,请检查网络连接');
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      throw new ApiError(
+        offline ? '当前网络不可用，请检查网络连接' : '无法连接到服务器，请检查网络连接',
+        0
+      );
     }
     
     // 其他错误
@@ -423,12 +474,48 @@ export const api = {
       pagination: { page: number; limit: number; total: number; totalPages: number } 
     }>(`/posts${query}`);
   },
+
+  /**
+   * 首页聚合数据：文章列表 + 分类 + 专栏 + 标签 + 热门
+   *
+   * 首屏用它替代 5 个独立请求（配合 useSiteConfig 的 config 请求，首页共 2 个请求）；
+   * 翻页 / 切换筛选仍走 getPosts，避免重复拉取低频变化的筛选元数据。
+   */
+  getHome: (params?: PostQueryParams) => {
+    const query = params ? '?' + new URLSearchParams(params as any).toString() : '';
+    return apiRequest<{
+      posts: PostListItem[];
+      pagination: { page: number; limit: number; total: number; totalPages: number };
+      categories: Category[];
+      columns: Column[];
+      tags: Tag[];
+      hotPosts: PostListItem[];
+      /** 辅助数据（categories/columns/tags/hotPosts）中降级为空的块，用于提示一次 */
+      degraded?: string[];
+    }>(`/home${query}`);
+  },
   
   /**
    * 获取文章详情
    */
   getPost: (slug: string, postToken?: string) => 
     apiRequest<Post>(`/posts/${slug}`, {
+      headers: postToken ? { 'X-Post-Token': postToken } : undefined
+    }),
+
+  /**
+   * 获取文章详情（聚合版：正文 + 相邻 + 推荐 + 评论数）
+   *
+   * 详情页首屏用它替代 getPost + getAdjacentPosts + getRecommendedPosts 三个串行请求；
+   * 密码文章只返回摘要 + requires_password，相邻/推荐为空。
+   */
+  getPostDetail: (slug: string, postToken?: string) =>
+    apiRequest<{
+      post: Post;
+      adjacent: { prevPost: PostListItem | null; nextPost: PostListItem | null };
+      recommended: PostListItem[];
+      commentCount: number;
+    }>(`/posts/${slug}/detail`, {
       headers: postToken ? { 'X-Post-Token': postToken } : undefined
     }),
   
@@ -444,6 +531,8 @@ export const api = {
   getAdminPosts: (params?: {
     page?: string;
     limit?: string;
+    status?: string;
+    keyword?: string;
   }) => {
     const query = params ? '?' + new URLSearchParams(params as any).toString() : '';
     return apiRequest<{
@@ -475,6 +564,29 @@ export const api = {
    */
   deletePost: (id: number) => 
     apiRequest<{ deleted: boolean }>(`/posts/${id}`, {
+      method: 'DELETE',
+    }),
+
+  /**
+   * 查询定时发布（作者/管理员）
+   */
+  getPostSchedule: (id: number) =>
+    apiRequest<{ scheduledPublishAt: string | null }>(`/posts/${id}/schedule`),
+
+  /**
+   * 设置定时发布（仅草稿，publishAt 用 ISO 字符串）
+   */
+  setPostSchedule: (id: number, publishAt: string) =>
+    apiRequest<{ scheduledPublishAt: string | null }>(`/posts/${id}/schedule`, {
+      method: 'PUT',
+      body: JSON.stringify({ publishAt }),
+    }),
+
+  /**
+   * 取消定时发布
+   */
+  cancelPostSchedule: (id: number) =>
+    apiRequest<{ scheduledPublishAt: null }>(`/posts/${id}/schedule`, {
       method: 'DELETE',
     }),
 
@@ -514,6 +626,22 @@ export const api = {
       pagination: { page: number; limit: number; total: number; totalPages: number };
     }>(`/posts/reading-history${query}`);
   },
+
+  /**
+   * 删除单条阅读历史（需要认证）
+   */
+  deleteReadingHistoryItem: (historyId: number) =>
+    apiRequest<{ deleted: boolean }>(`/posts/reading-history/${historyId}`, {
+      method: 'DELETE',
+    }),
+
+  /**
+   * 清空阅读历史（需要认证）
+   */
+  clearReadingHistory: () =>
+    apiRequest<{ deleted: number }>('/posts/reading-history', {
+      method: 'DELETE',
+    }),
   
   /**
    * 收藏/取消收藏文章（需要认证）
@@ -849,8 +977,13 @@ export const api = {
       });
       
       if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.error || error.message || '上传失败');
+        const error = await response.json().catch(() => ({}));
+        throw new ApiError(
+          getUserErrorMessage({ status: response.status, code: error.code, message: error.message || error.error }),
+          response.status,
+          error.code,
+          response.headers.get('X-Request-ID')
+        );
       }
       
       return await response.json();
@@ -886,8 +1019,13 @@ export const api = {
       });
 
       if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.error || error.message || '上传失败');
+        const error = await response.json().catch(() => ({}));
+        throw new ApiError(
+          getUserErrorMessage({ status: response.status, code: error.code, message: error.message || error.error }),
+          response.status,
+          error.code,
+          response.headers.get('X-Request-ID')
+        );
       }
 
       return await response.json();
@@ -1137,6 +1275,23 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(data),
     }),
+
+  /**
+   * 导出全站数据（管理员）。返回 Blob 由调用方触发下载。
+   * 不复用 apiRequest：它按 JSON 解包，这里需要保留响应头并直接拿二进制流。
+   */
+  exportData: async (type: 'posts' | 'comments' | 'all' = 'all'): Promise<Blob> => {
+    const token = getAuthToken();
+    const response = await fetch(`${API_URL}/admin/export?type=${type}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      credentials: 'include',
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => null);
+      throw new ApiError(body?.message || '导出失败', response.status, body?.code, body?.requestId);
+    }
+    return response.blob();
+  },
 };
 
 // ============= 辅助函数 =============

@@ -9,7 +9,7 @@ import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { rehypeHighlightPlugin } from '../../utils/markdownPlugins';
+import { useMarkdownHighlight } from '../../hooks/useMarkdownHighlight';
 import { getMarkdownComponents, generateToc } from '../../utils/markdownRenderer';
 import { TableOfContents } from './TableOfContents';
 import { ReadingSettings } from './ReadingSettings';
@@ -25,6 +25,8 @@ interface PostContentProps {
 export function PostContent({ post }: PostContentProps) {
   const markdownComponents = useMemo(() => getMarkdownComponents(), []);
   const toc = useMemo(() => generateToc(post.content), [post.content]);
+  // 代码语法包按需加载；加载完成会返回新插件数组触发重渲染
+  const rehypePlugins = useMarkdownHighlight(post.content);
 
   return (
     <>
@@ -42,7 +44,7 @@ export function PostContent({ post }: PostContentProps) {
           <div className="max-w-none mb-8">
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
-              rehypePlugins={[rehypeHighlightPlugin]}
+              rehypePlugins={rehypePlugins}
               components={markdownComponents}
             >
               {post.content}

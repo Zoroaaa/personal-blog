@@ -143,6 +143,16 @@ export const useNotificationStore = create<NotificationState>()(
       fetchUnreadCount: async () => {
         try {
           const count = await notificationApi.getUnreadCount();
+          // 轮询每 30s 一次，数字没变就不 set：Zustand 每次 set 都会通知订阅者，
+          // 保持同一对象引用可避免 Header 的角标组件无谓重渲染。
+          const current = get().unreadCount;
+          if (
+            current.total === count.total &&
+            current.byType.system === count.byType.system &&
+            current.byType.interaction === count.byType.interaction
+          ) {
+            return;
+          }
           set({ unreadCount: count });
         } catch (error) {
           console.error('获取未读数失败:', error);

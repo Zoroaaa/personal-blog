@@ -16,7 +16,7 @@
 import { useMemo } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { rehypeHighlightPlugin } from '../utils/markdownPlugins';
+import { useMarkdownHighlight } from '../hooks/useMarkdownHighlight';
 import { getMarkdownComponents, generateToc } from '../utils/markdownRenderer';
 import 'highlight.js/styles/github-dark.css';
 
@@ -29,6 +29,8 @@ interface MarkdownPreviewProps {
 export function MarkdownPreview({ content, className = '', showToc = false }: MarkdownPreviewProps) {
   const components = useMemo(() => getMarkdownComponents(), []);
   const toc = useMemo(() => generateToc(content), [content]);
+  // 编辑器预览同样按需加载语法包，避免预览与正文两套渲染行为
+  const rehypePlugins = useMarkdownHighlight(content);
 
   return (
     <div className={`flex gap-6 ${className}`}>
@@ -61,7 +63,7 @@ export function MarkdownPreview({ content, className = '', showToc = false }: Ma
       <div className="flex-1 min-w-0">
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
-          rehypePlugins={[rehypeHighlightPlugin]}
+          rehypePlugins={rehypePlugins}
           components={components}
           className="markdown-body"
         >
@@ -77,11 +79,12 @@ export function MarkdownPreview({ content, className = '', showToc = false }: Ma
  */
 export function SimpleMarkdownPreview({ content, className = '' }: Omit<MarkdownPreviewProps, 'showToc'>) {
   const components = useMemo(() => getMarkdownComponents(), []);
+  const rehypePlugins = useMarkdownHighlight(content);
 
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
-      rehypePlugins={[rehypeHighlightPlugin]}
+      rehypePlugins={rehypePlugins}
       components={components}
       className={className}
     >
@@ -101,6 +104,7 @@ interface SplitPreviewProps {
 export function SplitPreview({ content, isVisible }: SplitPreviewProps) {
   // Hook 必须在任何 early return 之前调用，否则切换可见性会改变 Hook 顺序导致崩溃
   const components = useMemo(() => getMarkdownComponents(), []);
+  const rehypePlugins = useMarkdownHighlight(content);
 
   if (!isVisible) return null;
 
@@ -110,7 +114,7 @@ export function SplitPreview({ content, isVisible }: SplitPreviewProps) {
       <div className="max-w-none">
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
-          rehypePlugins={[rehypeHighlightPlugin]}
+          rehypePlugins={rehypePlugins}
           components={components}
         >
           {content}

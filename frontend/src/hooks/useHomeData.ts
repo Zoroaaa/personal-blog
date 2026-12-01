@@ -1,12 +1,12 @@
 /**
  * 首页数据 hook
  *
- * 负责：文章列表（分页 + 分类/专栏/标签过滤）、分类/专栏/标签元数据、
- * 热门文章加载，以及过滤状态的 URL 同步与切换逻辑。
+ * 负责：首屏聚合加载（文章列表 + 分类 + 专栏 + 标签 + 热门）、
+ * 筛选/翻页时的列表刷新，以及过滤状态的 URL 同步与切换逻辑。
  * UI 渲染由 pages/HomePage.tsx 编排、components/home/ 子组件承担。
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../utils/api';
 import {
@@ -16,18 +16,24 @@ import {
   transformTagList,
 } from '../utils/apiTransformer';
 import { useSiteConfig } from './useSiteConfig';
+import { getUserErrorMessage } from '../utils/errorMessages';
 import type { Category, Column, PostListItem, Tag } from '../types';
 
 export function useHomeData() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { config, isReady } = useSiteConfig();
 
-  // 文章相关状态
+  // 文章列表与筛选元数据
   const [posts, setPosts] = useState<PostListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // 辅助数据降级提示：聚合接口部分失败时给一次 toast，文章流照常展示
+  const [metaError, setMetaError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
+
+  // 首屏聚合是否成功过：决定错误态重试时跑聚合还是只刷列表
+  const homeLoadedRef = useRef(false);
 
   const postsPerPage = config.posts_per_page || 10;
 
@@ -60,75 +66,27 @@ export function useHomeData() {
     return value === 'view_count' || value === 'like_count' ? value : 'published_at';
   });
 
-  const loadCategories = useCallback(async () => {
-    try {
-      setCategoriesLoading(true);
-      const response = await api.getCategories();
-      if (response.success && response.data) {
-        setCategories(transformCategoryList(response.data.categories || []));
-      }
-    } catch (error) {
-      console.error('Failed to load categories:', error);
-    } finally {
-      setCategoriesLoading(false);
-    }
-  }, []);
+  /** 列表类请求的公共 query（/posts 与 /home 共用同一套筛选语义） */
+  const buildListParams = useCallback((): Record<string, string> => {
+    const params: Record<string, string> = {
+      page: page.toString(),
+      limit: postsPerPage.toString(),
+    };
 
-  const loadColumns = useCallback(async () => {
-    try {
-      setColumnsLoading(true);
-      const response = await api.getColumns({ limit: '100' });
-      if (response.success && response.data) {
-        setColumns(transformColumnList(response.data.columns || []));
-      }
-    } catch (error) {
-      console.error('Failed to load columns:', error);
-    } finally {
-      setColumnsLoading(false);
-    }
-  }, []);
+    if (selectedCategory) params.category = selectedCategory;
+    if (selectedColumn) params.column = selectedColumn;
+    if (selectedTag) params.tag = selectedTag;
+    params.sortBy = sortBy;
 
-  const loadTags = useCallback(async () => {
-    try {
-      setTagsLoading(true);
-      const response = await api.getTags();
-      if (response.success && response.data) {
-        setTags(transformTagList(response.data.tags || []));
-      }
-    } catch (error) {
-      console.error('Failed to load tags:', error);
-    } finally {
-      setTagsLoading(false);
-    }
-  }, []);
-
-  const loadHotPosts = useCallback(async () => {
-    try {
-      const response = await api.getHotPosts(10);
-      if (response.success && response.data) {
-        setHotPosts(transformPostList(response.data.posts || []));
-      }
-    } catch (error) {
-      console.error('Failed to load hot posts:', error);
-    }
-  }, []);
+    return params;
+  }, [page, postsPerPage, selectedCategory, selectedColumn, selectedTag, sortBy]);
 
   const loadPosts = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
 
-      const params: Record<string, string> = {
-        page: page.toString(),
-        limit: postsPerPage.toString(),
-      };
-
-      if (selectedCategory) params.category = selectedCategory;
-      if (selectedColumn) params.column = selectedColumn;
-      if (selectedTag) params.tag = selectedTag;
-      params.sortBy = sortBy;
-
-      const response = await api.getPosts(params);
+      const response = await api.getPosts(buildListParams());
 
       if (response.success && response.data) {
         const transformedPosts = transformPostList(response.data.posts || []);
@@ -142,32 +100,77 @@ export function useHomeData() {
       }
     } catch (error) {
       console.error('Failed to load posts:', error);
-      setError(error instanceof Error ? error.message : '加载失败,请稍后重试');
+      setError(getUserErrorMessage(error, '加载文章列表失败，请稍后重试'));
     } finally {
       setLoading(false);
     }
-  }, [page, postsPerPage, selectedCategory, selectedColumn, selectedTag, sortBy]);
+  }, [buildListParams]);
 
-  useEffect(() => {
-    loadCategories();
-  }, [loadCategories]);
+  /**
+   * 首屏聚合加载：文章列表 + 分类 + 专栏 + 标签 + 热门一次返回。
+   * 原先挂载即发 6 个请求（含 config），现在只发 config + home 两个。
+   * 降级：辅助数据失败时后端返回空数组 + degraded 标记，这里只提示一次，
+   * 文章流与筛选交互不受影响；只有文章列表失败才进入整页错误态。
+   */
+  const loadHome = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      setMetaError(null);
+      setCategoriesLoading(true);
+      setColumnsLoading(true);
+      setTagsLoading(true);
 
-  useEffect(() => {
-    loadColumns();
-  }, [loadColumns]);
+      const response = await api.getHome(buildListParams());
 
-  useEffect(() => {
-    loadTags();
-  }, [loadTags]);
+      if (response.success && response.data) {
+        setPosts(transformPostList(response.data.posts || []));
+        setTotalPages(response.data.pagination?.totalPages ?? 1);
+        setCategories(transformCategoryList(response.data.categories || []));
+        setColumns(transformColumnList(response.data.columns || []));
+        setTags(transformTagList(response.data.tags || []));
+        setHotPosts(transformPostList(response.data.hotPosts || []));
 
-  useEffect(() => {
-    loadHotPosts();
-  }, [loadHotPosts]);
+        if (response.data.degraded && response.data.degraded.length > 0) {
+          setMetaError('部分筛选数据加载失败，筛选栏可能不完整，请稍后刷新重试');
+        }
 
+        homeLoadedRef.current = true;
+      } else {
+        throw new Error(response.error || '获取首页数据失败');
+      }
+    } catch (error) {
+      console.error('Failed to load home data:', error);
+      setError(getUserErrorMessage(error, '加载首页数据失败，请稍后重试'));
+    } finally {
+      setLoading(false);
+      setCategoriesLoading(false);
+      setColumnsLoading(false);
+      setTagsLoading(false);
+    }
+  }, [buildListParams]);
+
+  /** 错误态重试：首屏没拿到数据时重跑聚合，已加载过则只刷新列表 */
+  const reload = useCallback(() => {
+    if (homeLoadedRef.current) {
+      loadPosts();
+    } else {
+      loadHome();
+    }
+  }, [loadHome, loadPosts]);
+
+  // 首屏只跑一次聚合；后续筛选/翻页由 loadPosts 驱动（分类/标签等元数据低频变化，不重复拉取）
   useEffect(() => {
     if (!isReady) return;
+    loadHome();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isReady]);
+
+  useEffect(() => {
+    if (!isReady || !homeLoadedRef.current) return;
     loadPosts();
-  }, [loadPosts, isReady]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, selectedCategory, selectedColumn, selectedTag, sortBy, postsPerPage]);
 
   // 同步 URL 参数
   useEffect(() => {
@@ -244,11 +247,13 @@ export function useHomeData() {
     posts,
     loading,
     error,
+    metaError,
     page,
     setPage,
     totalPages,
     postsPerPage,
     loadPosts,
+    reload,
     categories,
     columns,
     tags,

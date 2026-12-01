@@ -1,59 +1,144 @@
 /**
- * 共享 markdown 高亮插件（自建轻量版）
+ * 共享 markdown 高亮插件（按语言按需加载）
  *
- * 为什么不用 rehype-highlight：它在模块顶部静态 `import { common } from 'lowlight'`，
- * common 是 highlight.js ~40 种语言的全集（与 react-markdown 合成 ≈340KB 共享 chunk，
- * 公开文章页每个读者都要下载）；即使传 languages 白名单，common 也无法被 tree-shake。
- * 这里直接用 createLowlight 注册白名单语言，未注册语言的代码块照常渲染为纯 <code>（可接受降级）。
+ * 为什么不再静态 import 全部语法包：旧实现把 15 个 highlight.js 语法包
+ * （合计约 63KB raw / 17KB gzip）静态打包进 markdown 渲染共享 chunk，
+ * 于是每篇文章不管有没有代码块都要下发。改为按 fence 声明的语言动态 import 后：
+ * - 没有代码块的文章完全不加载语法包；
+ * - 有代码块时只加载用到的 1-2 种语言。
+ *
+ * 约束：react-markdown 默认走同步渲染（runSync），rehype 插件里不能 await import。
+ * 因此由组件先调用 ensureHighlightLanguages(markdown) 触发加载，加载完成后重渲染；
+ * 未注册的语言按纯 <code> 渲染（可接受降级，不阻塞文章可读性）。
  */
 import { createLowlight } from 'lowlight';
-import bash from 'highlight.js/lib/languages/bash';
-import c from 'highlight.js/lib/languages/c';
-import cpp from 'highlight.js/lib/languages/cpp';
-import css from 'highlight.js/lib/languages/css';
-import go from 'highlight.js/lib/languages/go';
-import java from 'highlight.js/lib/languages/java';
-import javascript from 'highlight.js/lib/languages/javascript';
-import json from 'highlight.js/lib/languages/json';
-import markdown from 'highlight.js/lib/languages/markdown';
-import python from 'highlight.js/lib/languages/python';
-import rust from 'highlight.js/lib/languages/rust';
-import sql from 'highlight.js/lib/languages/sql';
-import typescript from 'highlight.js/lib/languages/typescript';
-import xml from 'highlight.js/lib/languages/xml';
-import yaml from 'highlight.js/lib/languages/yaml';
 
-// key 同时承担别名注册（js/ts/sh...）
-const GRAMMARS: Record<string, any> = {
-  javascript,
-  js: javascript,
-  typescript,
-  ts: typescript,
-  python,
-  py: python,
-  bash,
-  sh: bash,
-  shell: bash,
-  sql,
-  json,
-  css,
-  xml,
-  html: xml,
-  java,
-  go,
-  golang: go,
-  rust,
-  rs: rust,
-  yaml,
-  yml: yaml,
-  markdown,
-  md: markdown,
-  c,
-  cpp,
+const lowlight = createLowlight();
+
+type LanguageModule = { default: any };
+type LanguageLoader = () => Promise<LanguageModule>;
+
+/**
+ * 语言名 → 动态 import。key 必须是 highlight.js 的规范语言名（不是别名），
+ * 别名统一在 ALIASES 里映射，避免同一语法包被打包成两个 chunk。
+ */
+const LANGUAGE_LOADERS: Record<string, LanguageLoader> = {
+  javascript: () => import('highlight.js/lib/languages/javascript'),
+  typescript: () => import('highlight.js/lib/languages/typescript'),
+  python: () => import('highlight.js/lib/languages/python'),
+  bash: () => import('highlight.js/lib/languages/bash'),
+  json: () => import('highlight.js/lib/languages/json'),
+  css: () => import('highlight.js/lib/languages/css'),
+  xml: () => import('highlight.js/lib/languages/xml'),
+  sql: () => import('highlight.js/lib/languages/sql'),
+  java: () => import('highlight.js/lib/languages/java'),
+  go: () => import('highlight.js/lib/languages/go'),
+  rust: () => import('highlight.js/lib/languages/rust'),
+  yaml: () => import('highlight.js/lib/languages/yaml'),
+  markdown: () => import('highlight.js/lib/languages/markdown'),
+  c: () => import('highlight.js/lib/languages/c'),
+  cpp: () => import('highlight.js/lib/languages/cpp'),
 };
 
-const lowlight = createLowlight(GRAMMARS);
-const REGISTERED = new Set(Object.keys(GRAMMARS));
+/** 常见别名 → 规范语言名（markdown fence 里用户写 js/ts/sh/html 的概率很高） */
+const ALIASES: Record<string, string> = {
+  js: 'javascript',
+  ts: 'typescript',
+  py: 'python',
+  sh: 'bash',
+  shell: 'bash',
+  html: 'xml',
+  golang: 'go',
+  rs: 'rust',
+  yml: 'yaml',
+  md: 'markdown',
+};
+
+/** 已注册到 lowlight 的规范语言名 */
+const loadedLanguages = new Set<string>();
+/** 进行中的加载，避免同一语言并发重复 import */
+const pendingLanguages = new Map<string, Promise<boolean>>();
+
+export function canonicalLanguage(language: string): string {
+  const key = language.trim().toLowerCase();
+  return ALIASES[key] ?? key;
+}
+
+function getLoader(canonical: string): LanguageLoader | undefined {
+  return LANGUAGE_LOADERS[canonical];
+}
+
+/** 该语言是否有对应的语法包（没有的语言直接按纯文本渲染，不发起请求） */
+export function isLanguageSupported(language: string): boolean {
+  return Boolean(getLoader(canonicalLanguage(language)));
+}
+
+/**
+ * 注册单个语言；返回是否「本次真正加载了」。
+ * 加载失败只降级为不高亮，不向调用方抛错（不能因为一个语法包 404 让整篇文章渲染失败）。
+ */
+function loadLanguage(canonical: string, loader: LanguageLoader): Promise<boolean> {
+  if (loadedLanguages.has(canonical)) return Promise.resolve(false);
+
+  const pending = pendingLanguages.get(canonical);
+  if (pending) return pending;
+
+  const promise = loader()
+    .then((mod) => {
+      lowlight.register(canonical, (mod as LanguageModule).default ?? mod);
+      // 一次性把该语言的别名都注册上，highlight('ts') 与 highlight('typescript') 等价
+      const aliases = Object.keys(ALIASES).filter((alias) => ALIASES[alias] === canonical);
+      if (aliases.length > 0) {
+        lowlight.registerAlias(canonical, aliases);
+      }
+      loadedLanguages.add(canonical);
+      return true;
+    })
+    .catch(() => false)
+    .finally(() => {
+      pendingLanguages.delete(canonical);
+    });
+
+  pendingLanguages.set(canonical, promise);
+  return promise;
+}
+
+/**
+ * 从 markdown 中提取 fenced code block 的语言（```lang / ~~~lang）。
+ * 只返回本模块支持的语言，调用方据此决定是否需要重渲染。
+ */
+export function extractCodeLanguages(markdown: string): string[] {
+  const languages = new Set<string>();
+  // 只允许行内空白：用 \s 会跨过换行，把无语言的 ``` 的下一行首词误当成语言
+  const fenceRegex = /^ {0,3}(?:`{3,}|~{3,})[ \t]*([\w#+.-]+)/gm;
+  let match: RegExpExecArray | null;
+
+  while ((match = fenceRegex.exec(markdown)) !== null) {
+    const raw = match[1];
+    const canonical = canonicalLanguage(raw);
+    if (getLoader(canonical)) {
+      languages.add(canonical);
+    }
+  }
+
+  return [...languages];
+}
+
+/**
+ * 预加载 markdown 中出现的所有代码语言。
+ * 返回是否发生了新的加载——组件据此决定要不要重渲染（已加载过则不必）。
+ */
+export function ensureHighlightLanguages(markdown: string): Promise<boolean> {
+  const languages = extractCodeLanguages(markdown);
+  if (languages.length === 0) return Promise.resolve(false);
+
+  return Promise.all(
+    languages.map((language) => {
+      const loader = getLoader(language);
+      return loader ? loadLanguage(language, loader) : Promise.resolve(false);
+    })
+  ).then((results) => results.some(Boolean));
+}
 
 /** 递归收集 hast 节点纯文本（code 元素的子树） */
 function toPlainText(node: any): string {
@@ -68,7 +153,7 @@ function toPlainText(node: any): string {
  * rehype 插件（attacher 形态）：unified 会先调用本函数（无参），
  * 再用其返回的 transformer 处理语法树。直接把 transformer 放进 rehypePlugins
  * 会让 tree 为 undefined 而崩溃（文章页 ErrorBoundary 报错的根因）。
- * 命中 pre>code 且语言在白名单内时用 lowlight 高亮，其余原样保留。
+ * 命中 pre>code 且语言已加载时用 lowlight 高亮，其余原样保留。
  * 高亮异常不阻塞渲染，降级为纯代码块。
  */
 export function rehypeHighlightPlugin() {
@@ -86,8 +171,11 @@ export function rehypeHighlightPlugin() {
           ? code.properties.className
           : [];
         const langClass = classNames.find((c) => String(c).startsWith('language-'));
-        const lang = langClass ? String(langClass).slice('language-'.length).toLowerCase() : '';
-        if (lang && REGISTERED.has(lang)) {
+        const lang = langClass
+          ? canonicalLanguage(String(langClass).slice('language-'.length))
+          : '';
+        // 只对已注册语言高亮：语言包按需加载，首次渲染时未就绪就按纯代码块展示
+        if (lang && lowlight.registered(lang)) {
           try {
             const result = lowlight.highlight(lang, toPlainText(code));
             code.children = result.children as any;

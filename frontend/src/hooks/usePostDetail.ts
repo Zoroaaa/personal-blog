@@ -8,6 +8,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../utils/api';
 import { transformPost } from '../utils/apiTransformer';
+import { getUserErrorMessage } from '../utils/errorMessages';
+import { isReadingHistoryEnabled } from '../utils/readingHistoryPref';
 import type { Post } from '../types';
 
 interface AdjacentPosts {
@@ -46,6 +48,24 @@ export function usePostDetail({ slug, isAuthenticated, onPasswordVerified }: Use
     sessionStorage.setItem(`post_token_${postId}`, token);
   }, []);
 
+  /**
+   * 应用聚合详情：正文、相邻文章、推荐一次到位。
+   * 后端 /posts/:slug/detail 把原先 3 个串行请求合成 1 个，
+   * 密码文章只给摘要（相邻/推荐为空），由页面走密码表单。
+   */
+  const applyDetail = useCallback((data: {
+    post: any;
+    adjacent?: AdjacentPosts;
+    recommended?: any[];
+  }) => {
+    setPost(transformPost(data.post));
+    setAdjacentPosts({
+      prevPost: data.adjacent?.prevPost ?? null,
+      nextPost: data.adjacent?.nextPost ?? null,
+    });
+    setRecommendedPosts(data.recommended ?? []);
+  }, []);
+
   const loadPost = useCallback(async (explicitToken?: string) => {
     if (!slug) return;
     try {
@@ -54,77 +74,44 @@ export function usePostDetail({ slug, isAuthenticated, onPasswordVerified }: Use
       setRequiresPassword(false);
       setPasswordError(null);
 
-      const response = await api.getPost(slug, explicitToken);
+      const response = await api.getPostDetail(slug, explicitToken);
 
       if (response.success && response.data) {
-        if ((response.data as any).requires_password) {
-          const postId = (response.data as any).id;
+        if ((response.data.post as any)?.requires_password) {
+          const postId = (response.data.post as any).id;
           const savedToken = getPasswordToken(postId);
 
           if (savedToken && !explicitToken) {
-            const retryResponse = await api.getPost(slug, savedToken);
-            if (retryResponse.success && retryResponse.data && !(retryResponse.data as any).requires_password) {
-              setPost(transformPost(retryResponse.data));
-              setLoading(false);
+            const retryResponse = await api.getPostDetail(slug, savedToken);
+            if (retryResponse.success && retryResponse.data && !(retryResponse.data.post as any)?.requires_password) {
+              applyDetail(retryResponse.data);
               return;
             }
           }
 
           setRequiresPassword(true);
-          setPost(transformPost(response.data));
-          setLoading(false);
+          setPost(transformPost(response.data.post));
           return;
         }
 
-        setPost(transformPost(response.data));
+        applyDetail(response.data);
       } else {
         throw new Error(response.error || '文章不存在');
       }
     } catch (err) {
       console.error('Failed to load post:', err);
-      setError(err instanceof Error ? err.message : '加载失败');
+      // 404（文章不存在/已删除）与 500 都收敛成中文文案，具体语义由 errorMessages 按 status 区分
+      setError(getUserErrorMessage(err, '文章加载失败，请稍后重试'));
     } finally {
       setLoading(false);
     }
-  }, [slug, getPasswordToken]);
+  }, [slug, getPasswordToken, applyDetail]);
 
   useEffect(() => {
     if (slug) {
       loadPost();
     }
   }, [slug, loadPost]);
-
-  const loadAdjacentPosts = useCallback(async (postId: number) => {
-    try {
-      const response = await api.getAdjacentPosts(postId);
-      if (response.success && response.data) {
-        setAdjacentPosts({
-          prevPost: response.data.prevPost,
-          nextPost: response.data.nextPost,
-        });
-      }
-    } catch (err) {
-      console.error('Failed to load adjacent posts:', err);
-    }
-  }, []);
-
-  const loadRecommendedPosts = useCallback(async (postId: number) => {
-    try {
-      const response = await api.getRecommendedPosts(postId, 5);
-      if (response.success && response.data) {
-        setRecommendedPosts(response.data.posts || []);
-      }
-    } catch (err) {
-      console.error('Failed to load recommended posts:', err);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (post?.id && !requiresPassword) {
-      loadAdjacentPosts(post.id);
-      loadRecommendedPosts(post.id);
-    }
-  }, [post?.id, requiresPassword, loadAdjacentPosts, loadRecommendedPosts]);
 
   // 文章加载后，为没有 id 的标题添加 id（兼容旧文章）
   useEffect(() => {
@@ -160,6 +147,8 @@ export function usePostDetail({ slug, isAuthenticated, onPasswordVerified }: Use
   // 阅读进度：进入页面开始计时，离开或滚动时上报（仅登录用户）
   const sendReadingProgress = useCallback(async (readPercentage: number) => {
     if (!post?.id || !isAuthenticated) return;
+    // 用户在本机关闭了阅读历史：不上报，页面与其它功能不受影响
+    if (!isReadingHistoryEnabled()) return;
     const duration = Math.floor((Date.now() - readStartTime.current) / 1000);
     try {
       await api.postReadingProgress(post.id, {
@@ -229,10 +218,10 @@ export function usePostDetail({ slug, isAuthenticated, onPasswordVerified }: Use
           setPasswordError('验证成功但未收到访问令牌');
         }
       } else {
-        setPasswordError(response.error || '密码错误');
+        setPasswordError(getUserErrorMessage(response.error, '密码错误，请重试'));
       }
     } catch (err) {
-      setPasswordError(err instanceof Error ? err.message : '验证失败');
+      setPasswordError(getUserErrorMessage(err, '验证失败，请稍后重试'));
     } finally {
       setPasswordVerifying(false);
     }
