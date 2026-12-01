@@ -90,6 +90,19 @@ export function Footer() {
                   </li>
                 );
               })}
+              {/* RSS 订阅入口：只在功能开启时展示，避免链接指向 404 */}
+              {config.feature_rss !== false && (
+                <li>
+                  <a
+                    href="/feed.xml"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="hover:text-primary transition-colors"
+                  >
+                    RSS 订阅
+                  </a>
+                </li>
+              )}
             </ul>
           </div>
 
