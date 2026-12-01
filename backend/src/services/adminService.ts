@@ -133,8 +133,8 @@ export class AdminService {
     }
 
     const comment = await db.prepare(
-      'SELECT id, post_id FROM comments WHERE id = ?'
-    ).bind(commentId).first() as { id: number; post_id: number } | null;
+      'SELECT id, post_id, status FROM comments WHERE id = ?'
+    ).bind(commentId).first() as { id: number; post_id: number; status: string } | null;
 
     if (!comment) {
       return {
@@ -150,7 +150,8 @@ export class AdminService {
 
     return {
       success: true,
-      data: { updated: true, postId: comment.post_id }
+      // previousStatus 供路由判断是否需要补发「审核通过」通知，避免重复发送
+      data: { updated: true, postId: comment.post_id, previousStatus: comment.status, status }
     };
   }
 

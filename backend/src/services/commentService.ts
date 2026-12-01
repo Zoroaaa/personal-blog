@@ -290,7 +290,12 @@ export class CommentService {
     }
 
     const maxCommentLength = await getConfigValue(env, 'max_comment_length', COMMENT_CONSTANTS.MAX_COMMENT_LENGTH);
-    const commentApprovalRequired = await isFeatureEnabled(env, 'comment_approval_required');
+    // 这是普通布尔配置而非 feature_*：不能用 isFeatureEnabled（缺失时默认 true），
+    // 否则配置行丢失会把全站评论切成待审核。
+    const commentApprovalRequired = (await getConfigValue(env, 'comment_approval_required', 'false')) === 'true';
+    // 审核开关决定入库状态：pending 不进入公开列表、不计入 comment_count，
+    // 管理员在后台改为 approved 后由数据库触发器补计数。
+    const commentStatus = commentApprovalRequired ? 'pending' : 'approved';
 
     let { postId, content, parentId, mentionedUserIds } = body;
 
@@ -375,7 +380,7 @@ export class CommentService {
       userId,
       parentId || null,
       content,
-      commentApprovalRequired ? 'pending' : 'approved',
+      commentStatus,
       ip,
       userAgent
     ).run();
@@ -389,6 +394,53 @@ export class CommentService {
     }
 
     const commentId = result.meta.last_row_id;
+
+    // 待审核评论不提前发通知/提及：内容尚未公开，审核拒绝后不应已经打扰他人。
+    // 管理员审核通过时会走 notifyApprovedComment 补发。
+    if (commentStatus === 'approved') {
+      await CommentService.dispatchCommentNotifications(db, env, {
+        commentId,
+        postId,
+        userId,
+        user,
+        content,
+        parentId,
+        mentionedUserIds
+      });
+    }
+
+    return {
+      success: true,
+      comment: {
+        id: commentId,
+        status: commentStatus
+      },
+      message: commentStatus === 'pending'
+        ? '评论已提交，审核通过后展示'
+        : '评论发表成功'
+    };
+  }
+
+  /**
+   * 发送评论 / 回复 / @提及通知。
+   *
+   * 只对已通过审核的评论调用：待审核内容尚未公开，提前通知会在审核拒绝后
+   * 造成打扰；管理员审核通过后由 notifyApprovedComment 复用本方法补发。
+   */
+  private static async dispatchCommentNotifications(
+    db: any,
+    env: any,
+    params: {
+      commentId: number;
+      postId: number;
+      userId: number;
+      user: any;
+      content: string;
+      parentId?: number;
+      mentionedUserIds?: number[];
+    }
+  ): Promise<void> {
+    const { commentId, postId, userId, user, content, parentId, mentionedUserIds } = params;
 
     try {
       if (parentId) {
@@ -476,7 +528,6 @@ export class CommentService {
         ).bind(...mentionedUserIds).all() as { results: { id: number; username: string; display_name: string | null }[] };
 
         if (validMentionedUsers.results && validMentionedUsers.results.length > 0) {
-          const userIdsFromClient = new Set(mentionedUserIds);
           const detectedNames = new Set(mentions);
 
           for (const user of validMentionedUsers.results) {
@@ -505,14 +556,51 @@ export class CommentService {
     } catch (mentionError) {
       logger.error('Mention detection error:', mentionError);
     }
+  }
 
-    return {
-      success: true,
-      comment: {
-        id: commentId
+  /**
+   * 管理员审核通过后补发通知。
+   *
+   * 审核接口只改 status，不经过 createComment，因此这里按评论 id 重新取上下文。
+   * 非 approved 或已删评论直接跳过；显式 @ 用户列表未持久化，按正文重新识别。
+   */
+  static async notifyApprovedComment(
+    db: any,
+    env: any,
+    commentId: string | number
+  ): Promise<void> {
+    const row = await db.prepare(`
+      SELECT c.id, c.post_id, c.user_id, c.content, c.parent_id, c.status,
+             u.username, u.display_name, u.avatar_url
+      FROM comments c
+      JOIN users u ON c.user_id = u.id
+      WHERE c.id = ? AND c.deleted_at IS NULL AND u.deleted_at IS NULL
+    `).bind(commentId).first() as {
+      id: number;
+      post_id: number;
+      user_id: number;
+      content: string;
+      parent_id: number | null;
+      status: string;
+      username: string;
+      display_name: string | null;
+      avatar_url: string | null;
+    } | null;
+
+    if (!row || row.status !== 'approved') return;
+
+    await CommentService.dispatchCommentNotifications(db, env, {
+      commentId: row.id,
+      postId: row.post_id,
+      userId: row.user_id,
+      user: {
+        username: row.username,
+        displayName: row.display_name,
+        avatarUrl: row.avatar_url
       },
-      message: 'Comment created successfully'
-    };
+      content: row.content,
+      parentId: row.parent_id ?? undefined
+    });
   }
 
   static async deleteComment(

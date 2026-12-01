@@ -104,7 +104,8 @@ commentRoutes.post('/', requireAuth, rateLimit({
     });
 
     return c.json(successResponse({
-      id: result.comment?.id
+      id: result.comment?.id,
+      status: result.comment?.status
     }, result.message || '评论已提交'), 201);
   } catch (error) {
     logger.error('Create comment error', error);

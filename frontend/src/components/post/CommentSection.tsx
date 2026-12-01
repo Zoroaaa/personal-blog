@@ -7,6 +7,7 @@ import { useMemo, useState } from 'react';
 import { RichTextEditor } from '../RichTextEditor';
 import { formatDate } from '../../utils/formatDate';
 import { sanitizeHtml } from '../../utils/sanitizeHtml';
+import { useSiteConfig } from '../../hooks/useSiteConfig';
 import type { PostCommentsController } from '../../hooks/usePostComments';
 import type { Comment, Post } from '../../types';
 
@@ -24,6 +25,8 @@ interface CommentItemProps {
 }
 
 function CommentItem({ comment, level, commentsApi }: CommentItemProps) {
+  const { config } = useSiteConfig();
+  const maxCommentLength = config?.max_comment_length || 1000;
   const {
     commentLoading,
     commentLiking,
@@ -115,7 +118,7 @@ function CommentItem({ comment, level, commentsApi }: CommentItemProps) {
                 value={replyContent}
                 onChange={setReplyContent}
                 placeholder="写下你的回复...输入 @ 可提及用户"
-                maxLength={500}
+                maxLength={maxCommentLength}
                 mentionableUsers={mentionableUsers}
                 onImageUpload={handleCommentImageUpload}
                 onMention={handleReplyMention}
@@ -164,6 +167,9 @@ function CommentItem({ comment, level, commentsApi }: CommentItemProps) {
 }
 
 export function CommentSection({ post, isAuthenticated, commentsApi, onLogin }: CommentSectionProps) {
+  const { config } = useSiteConfig();
+  const maxCommentLength = config?.max_comment_length || 1000;
+  const approvalRequired = config?.comment_approval_required === true;
   const {
     comments,
     totalComments,
@@ -234,14 +240,18 @@ export function CommentSection({ post, isAuthenticated, commentsApi, onLogin }: 
               value={newComment}
               onChange={setNewComment}
               placeholder="写下你的评论...输入 @ 可提及用户"
-              maxLength={1000}
+              maxLength={maxCommentLength}
               mentionableUsers={mentionableUsers}
               onImageUpload={handleCommentImageUpload}
               onMention={handleMention}
             />
             <div className="flex items-center justify-between mt-4">
               <span className="text-sm text-muted-foreground">
-                {uploadingImage ? '图片上传中...' : '支持富文本格式，输入 @ 可提及用户'}
+                {uploadingImage
+                  ? '图片上传中...'
+                  : approvalRequired
+                    ? '评论需管理员审核通过后展示；支持富文本，输入 @ 可提及用户'
+                    : '支持富文本格式，输入 @ 可提及用户'}
               </span>
               <button
                 type="submit"

@@ -85,13 +85,15 @@ export const PUBLIC_CONFIG_KEYS = [
   'feature_registration',
   'feature_oauth_github',
   'feature_rss',
+  // 审核开关需要前端在评论框提示「审核后展示」，因此必须公开；
+  // allow_html_comments 已移除（从未实现，且评论统一走纯文本消毒）
+  'comment_approval_required',
   'footer_text',
   'footer_links',
   'footer_tech_stack',
   'posts_per_page',
   'upload_max_image_size_mb',
   'upload_max_file_size_mb',
-  'allow_html_comments',
   'max_comment_length'
 ];
 

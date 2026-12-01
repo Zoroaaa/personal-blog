@@ -735,7 +735,7 @@ export const api = {
    * 发表评论
    */
   createComment: (data: CreateCommentRequest) => 
-    apiRequest<{ id: number }>('/comments', {
+    apiRequest<{ id: number; status: 'approved' | 'pending' }>('/comments', {
       method: 'POST',
       body: JSON.stringify(data),
     }),

@@ -19,6 +19,7 @@ import { requireAuth, requireAdmin } from '../middleware/auth';
 import { createLogger } from '../middleware/requestLogger';
 import { safeParseInt } from '../utils/validation';
 import { AdminService } from '../services/adminService';
+import { CommentService } from '../services/commentService';
 import { ExportService, type ExportType } from '../services/exportService';
 import { ValidationError } from '../utils/errors';
 import { PAGINATION_CONSTANTS } from '../config/constants';
@@ -70,6 +71,17 @@ adminRoutes.put('/comments/:id/status', requireAdmin, async (c) => {
 
     if (!result.success) {
       return c.json(errorResponse(result.message || 'Error'), getStatus(result.statusCode, 400));
+    }
+
+    // 从非 approved 变为 approved 时补发评论/回复/@ 通知：
+    // 待审核评论创建时被刻意跳过通知，否则审核拒绝后已经打扰过对方。
+    if (status === 'approved' && result.data?.previousStatus !== 'approved') {
+      try {
+        await CommentService.notifyApprovedComment(c.env.DB, c.env, commentId);
+      } catch (notifyError) {
+        // 通知失败不影响审核结果，回滚状态会让管理员重复操作
+        logger.error('Notify approved comment error', notifyError);
+      }
     }
 
     logger.info('Comment status updated', { commentId, status });

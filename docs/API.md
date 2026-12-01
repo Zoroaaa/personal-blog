@@ -223,6 +223,20 @@ Personal Blog 的 HTTP 接口参考。基础路径 `/api`；订阅源、站点�
 
 评论最多 5 层嵌套；`posts.comment_count` 由数据库触发器按 `approved AND deleted_at IS NULL` 维护。
 
+发表评论响应包含审核状态：
+
+```json
+{
+  "success": true,
+  "data": { "id": 12, "status": "pending" },
+  "message": "评论已提交，审核通过后展示"
+}
+```
+
+- 站点配置 `comment_approval_required=true` 时新评论入库为 `pending`，不进入公开列表、不计入评论数、不发送回复/提及通知；
+- 管理员在后台把状态改为 `approved` 后补计数并补发通知；
+- 未开启审核时直接 `approved` 并立即通知。
+
 ---
 
 ## 分类与标签
@@ -348,7 +362,7 @@ Personal Blog 的 HTTP 接口参考。基础路径 `/api`；订阅源、站点�
 | PUT | `/api/config/:key` | 管理员 | 更新单个配置（写入后失效 KV 配置缓存） |
 | PUT | `/api/config` | 管理员 | 批量更新配置 |
 
-公开配置键见 `backend/src/routes/config.ts` 的 `PUBLIC_CONFIG_KEYS`。`feature_*` 不存在时默认开启；`feature_rss` 同时控制 `/feed.xml` 与 `/feed.json`。
+公开配置键见 `backend/src/routes/config.ts` 的 `PUBLIC_CONFIG_KEYS`。`feature_*` 不存在时默认开启；`feature_rss` 同时控制 `/feed.xml` 与 `/feed.json`；`comment_approval_required` 控制评论审核提示；`max_comment_length` 与 `posts_per_page` 同时下发给前端。`allow_html_comments` 已移除（评论始终按纯文本消毒）。
 
 ---
 

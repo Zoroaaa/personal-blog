@@ -270,7 +270,8 @@ export function usePostComments({
         setMentionedUserIds(new Set());
         // 重新加载已加载的评论页（新评论落在第 1 页，保持分页状态下可见）
         await reloadLoadedPages(post.id);
-        showSuccess('评论发表成功');
+        // 待审核评论不会出现在公开列表，必须用后端 message 告知用户已提交审核
+        showSuccess(response.message || (response.data?.status === 'pending' ? '评论已提交，审核通过后展示' : '评论发表成功'));
       } else {
         throw new Error(response.error || '发表评论失败');
       }
@@ -309,7 +310,7 @@ export function usePostComments({
         setReplyMentionedUserIds(new Set());
         // 重新加载已加载的评论页（新回复挂在对应根评论所在页，整段刷新保证可见）
         await reloadLoadedPages(post.id);
-        showSuccess('回复发表成功');
+        showSuccess(response.message || (response.data?.status === 'pending' ? '回复已提交，审核通过后展示' : '回复发表成功'));
       } else {
         throw new Error(response.error || '发表回复失败');
       }
