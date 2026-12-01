@@ -166,6 +166,7 @@
 - 重写 `README.md`、`docs/API.md`、`docs/ARCHITECTURE.md`、`docs/QUICKSTART.md`，校准到 v1.5.0 的实际命令、目录、接口与表结构。
 - `docs/DEPLOYMENT.md` 按单 Worker、部署钩子与 `run_worker_first` 重写，并补充 Feed/sitemap 验证与 CI 门禁顺序。
 - `AGENTS.md` 新增协作规范并持续更新命令、迁移顺序、cron 语义、测试覆盖与文档规范。
+- 修正 v1.2.0 / v1.3.0 历史变更记录中的重复条目。
 - 删除已完成且现状描述失效的一次性方案文档 `docs/UPGRADE_PLAN.md`、`docs/OPTIMIZATION_PLAN_v2.md`：已完成项由代码与本 changelog 覆盖，未完成风险收敛到 `AGENTS.md` 第 8、10 节。
 
 ---
