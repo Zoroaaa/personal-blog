@@ -460,14 +460,29 @@ app.get('/posts/:slug', async (c) => {
   const baseUrl = (c.env.FRONTEND_URL || new URL(c.req.url).origin).replace(/\/$/, '');
 
   // 查得到 meta 就注入（公开/密码文章）；查不到也放行 SPA 壳，交给前端 404 页
-  const meta = await SeoService.getPostSeoMeta(c.env.DB, slug).catch(() => null);
+  const [meta, siteName, siteDescription, siteKeywords, siteAuthor, siteOgImage, siteTwitterCard] = await Promise.all([
+    SeoService.getPostSeoMeta(c.env.DB, slug).catch(() => null),
+    getConfigValue(c.env, 'site_name', '个人博客'),
+    getConfigValue(c.env, 'site_description', ''),
+    getConfigValue(c.env, 'site_keywords', ''),
+    getConfigValue(c.env, 'site_author', ''),
+    getConfigValue(c.env, 'site_og_image', ''),
+    getConfigValue(c.env, 'site_twitter_card', 'summary_large_image'),
+  ]);
 
   const shellResp = await c.env.ASSETS.fetch(new Request(new URL('/index.html', c.req.url)));
   if (!shellResp.ok) {
     return c.notFound();
   }
   const html = await shellResp.text();
-  const headTags = SeoService.buildHeadTags(meta, baseUrl);
+  const headTags = SeoService.buildHeadTags(meta, baseUrl, {
+    name: String(siteName),
+    description: String(siteDescription),
+    keywords: String(siteKeywords),
+    author: String(siteAuthor),
+    ogImage: String(siteOgImage),
+    twitterCard: String(siteTwitterCard),
+  });
 
   return c.html(html.replace('<head>', `<head>${headTags}`), 200, {
     // 已发布文章 5 分钟边缘缓存；未命中（走 SPA 404）短缓存

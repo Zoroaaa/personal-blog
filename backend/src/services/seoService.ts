@@ -18,6 +18,16 @@ export interface PostSeoMeta {
   updatedAt: string | null;
 }
 
+/** 站点级 SEO 配置（site_config 中与 meta 相关的键） */
+export interface SiteSeoSettings {
+  name?: string;
+  description?: string;
+  keywords?: string;
+  author?: string;
+  ogImage?: string;
+  twitterCard?: string;
+}
+
 /** 只在 HTML <head> 里插值的字段必须转义，防止标题/摘要闭合标签注入 */
 function escapeHtml(value: unknown): string {
   return String(value ?? '')
@@ -79,13 +89,24 @@ export class SeoService {
     };
   }
 
-  /** 生成注入 <head> 的 meta 标签串 */
-  static buildHeadTags(meta: PostSeoMeta | null, baseUrl: string): string {
-    const siteName = '个人博客';
+  /**
+   * 生成注入 <head> 的 meta 标签串。
+   *
+   * 站点级字段来自 site_config（site_name/site_description/site_keywords/
+   * site_author/site_og_image/site_twitter_card），不能写死：爬虫不执行 JS，
+   * 若只靠前端 SEO 组件，后台配置的站点名/分享图对分享卡片完全无效。
+   */
+  static buildHeadTags(
+    meta: PostSeoMeta | null,
+    baseUrl: string,
+    site: SiteSeoSettings = {}
+  ): string {
+    const siteName = site.name || '个人博客';
     const url = meta ? `${baseUrl}/posts/${encodeURIComponent(meta.slug)}` : baseUrl;
     const title = meta ? `${meta.title} - ${siteName}` : siteName;
-    const description = meta?.description || '个人博客';
-    const image = meta?.coverImage || `${baseUrl}/default-og-image.png`;
+    const description = meta?.description || site.description || '个人博客';
+    const image = meta?.coverImage || site.ogImage || `${baseUrl}/default-og-image.png`;
+    const twitterCard = site.twitterCard || 'summary_large_image';
 
     // 密码保护文章不进搜索引擎（内容摘要仍可显示在分享卡片，但不收录）
     const robots = meta && meta.visibility !== 'public' ? '<meta name="robots" content="noindex,nofollow">' : '';
@@ -93,6 +114,8 @@ export class SeoService {
     return [
       `<title>${escapeHtml(title)}</title>`,
       `<meta name="description" content="${escapeHtml(description)}">`,
+      site.keywords ? `<meta name="keywords" content="${escapeHtml(site.keywords)}">` : '',
+      site.author ? `<meta name="author" content="${escapeHtml(site.author)}">` : '',
       `<link rel="canonical" href="${escapeHtml(url)}">`,
       `<meta property="og:site_name" content="${escapeHtml(siteName)}">`,
       `<meta property="og:title" content="${escapeHtml(meta?.title || title)}">`,
@@ -100,7 +123,7 @@ export class SeoService {
       `<meta property="og:type" content="${meta ? 'article' : 'website'}">`,
       `<meta property="og:url" content="${escapeHtml(url)}">`,
       `<meta property="og:image" content="${escapeHtml(image)}">`,
-      `<meta name="twitter:card" content="summary_large_image">`,
+      `<meta name="twitter:card" content="${escapeHtml(twitterCard)}">`,
       `<meta name="twitter:title" content="${escapeHtml(meta?.title || title)}">`,
       `<meta name="twitter:description" content="${escapeHtml(description)}">`,
       meta ? `<meta property="article:published_time" content="${escapeHtml(meta.createdAt)}">` : '',
