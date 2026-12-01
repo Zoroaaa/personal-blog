@@ -264,7 +264,7 @@ A: 使用 CSS 覆盖，通过 `.dark` 前缀在 `index.css` 中添加专属暗�
 注意：标记必须与违规写在同一行，上一行的注释不会被识别（grep 按行过滤）。
 `markdownRenderer.tsx`（代码块渲染器）与 `themeStore.ts`（主色生成器）整体豁免。
 
-**收编批次状态**（详见 docs/UPGRADE_PLAN.md W2.4）：
+**收编批次状态**：
 - ① 主色替身渐变 → 已全部换 primary 色阶（2026-11）
 - ② 状态语义色（text-red/green/yellow-*）→ 按本文 FAQ 保留，暂不收编
 - ③ `bg-black/50` 遮罩、`text-white` 合法场景 → 待批量补 THEME-OK 标记

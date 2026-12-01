@@ -8,7 +8,7 @@
 
 ## 1. 项目与命令
 
-Cloudflare 全栈个人博客（v1.4.x）：React 18 + TS + Vite 7 + Tailwind 3 + Zustand（frontend）；Hono 4 on Workers + D1 + KV + R2 + Durable Object 限流（backend）。
+Cloudflare 全栈个人博客（v1.5.x）：React 18 + TS + Vite 7 + Tailwind 3 + Zustand（frontend）；Hono 4 on Workers + D1 + KV + R2 + Durable Object 限流（backend）。
 **单 Worker `blog` 同时承载 API（`/api/*`）与前端静态资源（`frontend/dist`），同域部署**，没有独立前端站点。npm workspaces monorepo（`frontend` + `backend`）。
 
 所有命令在仓库根目录执行。依赖只在根目录安装，子目录单独 install 会破坏 workspaces hoist。
@@ -42,7 +42,7 @@ cd frontend && bash check-theme.sh       # 主题合规检查（改 UI 颜色后
 | `backend/src/durableObjects/RateLimiter.ts` | 原子限流计数器 | 类名与迁移 tag 上线后不可改（见 3.7） |
 | `backend/src/utils/` | `response`/`errors`/`jwt`/`cache`/`logger`/`softDeleteHelper`/`resend`/`validation` | 不新增裸 `console.*`，用 `createModuleLogger` |
 | `backend/src/config/constants.ts` | 全站常量（限流、CORS、跳过校验路径等） | 魔数进这里，不散落各处 |
-| `database/` | `schema-v1.1-base.sql` → `v1.3` → `v1.4`，幂等重放 | 顺序与写法见第 6 节；**不是**增量迁移体系 |
+| `database/` | `schema-v1.1-base.sql` → `v1.3` → `v1.4` → `v1.5`，幂等重放 | 顺序与写法见第 6 节；**不是**增量迁移体系 |
 | `scripts/migrate.sh` | 迁移唯一入口（本地 / `--remote`） | 新增 schema 文件必须登记进它的执行列表 |
 | `frontend/src/pages/` | 页面组件 | 数据请求走 `hooks` / `utils/api.ts` |
 | `frontend/src/components/` | 可复用组件（`home`/`post`/`post-editor`/`config` 子目录） | 主题色规则见 5.1 |
@@ -51,7 +51,7 @@ cd frontend && bash check-theme.sh       # 主题合规检查（改 UI 颜色后
 | `frontend/src/stores/` | Zustand：`authStore`/`themeStore`/`notificationStore` | 只存客户端状态，不存服务端数据副本 |
 | `frontend/THEME_GUIDE.md` + `check-theme.sh` | 主题 token 对照与自动检查 | 颜色替换以它为准 |
 | `.github/workflows/deploy.yml` | 唯一发布流水线 | 见 3.4，不改 |
-| `docs/` | `API.md`/`ARCHITECTURE.md`/`DEPLOYMENT.md`/`QUICKSTART.md`/`changelog/` | 同步义务见第 7 节 |
+| `docs/` | `API.md`/`ARCHITECTURE.md`/`DEPLOYMENT.md`/`QUICKSTART.md`/`changelog/` | 只描述当前状态；同步义务见第 7 节 |
 
 ## 3. 硬约束
 
@@ -71,7 +71,7 @@ cd frontend && bash check-theme.sh       # 主题合规检查（改 UI 颜色后
 
 ### 3.3 数据库是幂等重放，不是增量迁移
 
-`database/` 全部 SQL 写成可重复执行（`IF NOT EXISTS` / `INSERT OR IGNORE` / `INSERT OR REPLACE`），`migrate.sh` 按固定顺序整套重放（v1.1 → v1.3 → v1.4）。
+`database/` 全部 SQL 写成可重复执行（`IF NOT EXISTS` / `INSERT OR IGNORE` / `INSERT OR REPLACE`），`migrate.sh` 按固定顺序整套重放（v1.1 → v1.3 → v1.4 → v1.5）。
 → 若按「增量迁移」习惯写不可重放的 SQL，CI 每次发布重放时会报错或产生重复数据。
 
 ### 3.4 发布链路唯一
@@ -91,7 +91,7 @@ Worker 直接上传 `frontend/dist`。手动部署必须走 `npm run deploy:manu
 
 ### 3.7 DO 与绑定不可动
 
-`RateLimiter` 的类名、`[[migrations]] tag = "v1"`、`RATE_LIMITER` 绑定、cron `*/15 * * * *`（邮件汇总扫描）上线后不可改名或复用。
+`RateLimiter` 的类名、`[[migrations]] tag = "v1"`、`RATE_LIMITER` 绑定、cron `*/15 * * * *`（定时发布 + 邮件汇总 + 每日清理）上线后不可改名或复用。
 → DO 类名/迁移 tag 变更会导致部署失败或状态丢失；cron 改动影响 digestService 触发。
 
 ## 4. 后端
@@ -127,7 +127,7 @@ Worker 直接上传 `frontend/dist`。手动部署必须走 `npm run deploy:manu
 ## 6. 数据库变更流程
 
 1. 在 `database/` 现有文件中追加，或新建 `schema-v1.X-<主题>.sql`（延续幂等写法：`IF NOT EXISTS` / `INSERT OR IGNORE` / `INSERT OR REPLACE`，并更新 `schema_version`）。
-2. 新文件**必须**登记进 `scripts/migrate.sh` 的执行列表，保持「v1.1 基础表在前」的顺序；顺序不可调换（v1.3/v1.4 依赖 v1.1 的表）。
+2. 新文件**必须**登记进 `scripts/migrate.sh` 的执行列表，保持「v1.1 基础表在前」的顺序；顺序不可调换（v1.3/v1.4/v1.5 依赖 v1.1 的表）。
 3. `npm run migrate -- blog-db` 本地重放验证（至少执行两遍确认幂等）。
 4. 同步 `docs/ARCHITECTURE.md` 数据模型；涉及 API 的同步 `docs/API.md`。
 5. 远程迁移只由 CI 执行；agent 写文件 + 本地验证，不碰 `--remote`。
@@ -151,6 +151,14 @@ Worker 直接上传 `frontend/dist`。手动部署必须走 `npm run deploy:manu
 | 发版 | `docs/changelog/CHANGELOG_vX.Y.Z.md` |
 | 主题 token / 颜色规则 | `frontend/THEME_GUIDE.md` |
 
+文档规范：
+
+- **只写当前状态**：文档描述的是现在的代码。已完成的一次性方案/审计文档不留在 `docs/`；结论进 changelog，未完成项进代码注释或 Issue。
+- **版本头**：`README.md`、`docs/API.md`、`ARCHITECTURE.md`、`DEPLOYMENT.md`、`QUICKSTART.md` 顶部保留「版本 + 更新日期」，发版时统一改成新版本号与发布日期。
+- **命名**：常驻文档用全大写（`API.md`）；版本日志 `docs/changelog/CHANGELOG_vX.Y.Z.md`，一个版本一个文件。
+- **单一来源**：命令、目录、表结构、接口分别只在 AGENTS / ARCHITECTURE / API / DEPLOYMENT 维护一份，其他地方引用而不复制。
+- **失效即删**：改代码时顺手删除被替代的段落；不允许「旧值 + 新值」并存，也不保留注释掉的旧文档内容。
+
 ## 8. 验证
 
 | 改动范围 | 必跑 |
@@ -163,10 +171,10 @@ Worker 直接上传 `frontend/dist`。手动部署必须走 `npm run deploy:manu
 | 发布链路相关 | 只检查文件内容，不执行部署（见第 9 节） |
 
 - 测试统一用 **vitest**，显式 `import { describe, it, expect } from 'vitest'`（不依赖 globals）。不引入第二套测试框架；后端 Node 环境（Workers API 以 mock 代替），前端 jsdom。
-- 后端：`backend/src/**/__tests__/*.test.ts`，含 utils 纯逻辑、`postService`/`configService` 的 SQL/缓存契约、`routes/posts` 经真实 app 的 401/404/403 与分页上限；D1/DO 用手写 stub，不起 wrangler。
-- 前端：`frontend/src/**/__tests__/*.test.{ts,tsx}`，jsdom + Testing Library，覆盖 apiRequest 401 单飞、错误文案映射、sanitizeHtml、Toast/AsyncState/markdown 组件行为。
+- 后端：`backend/src/**/__tests__/*.test.ts`，含 utils 纯逻辑、`postService`/`configService`/`scheduleService` 的 SQL/缓存契约、路由 401/404/403、分页上限与 Feed/导出等新接口；D1/DO 用手写 stub，不起 wrangler。
+- 前端：`frontend/src/**/__tests__/*.test.{ts,tsx}`，jsdom + Testing Library，覆盖 apiRequest 401 单飞、错误文案映射、sanitizeHtml、markdown 插件/渲染、主题 token、阅读历史偏好、Toast/AsyncState。
 - 仍无 E2E 与真实 D1 覆盖，「测试绿」≠ 全链路验证，接口联调仍要手动 smoke。
-- CI（deploy.yml）门禁：双端 typecheck + **后端** vitest → 远程迁移 → 部署钩子；前端 vitest 目前只在本地 `npm test` 跑（不改 workflow）。
+- CI（deploy.yml）门禁：双端 typecheck + 主题检查 + **后端** vitest → 远程迁移 → 部署钩子；前端 vitest 目前只在本地 `npm test` 跑（不改 workflow）。
 - 测试/校验失败先找根因；不允许删用例、弱化断言绕过。修的是测试假设错就改测试，修的是行为错就改实现——先回答「为什么错」。
 - 没验证的（真实密钥、远程 D1、线上部署）在汇报里写明「未验证 + 原因」。
 
@@ -182,10 +190,10 @@ Worker 直接上传 `frontend/dist`。手动部署必须走 `npm run deploy:manu
 
 ## 10. 已知问题与常见坑
 
-- **单测覆盖有限**：vitest 只护住 utils 纯逻辑，service/路由层零覆盖（见第 8 节）；看到「测试通过」不代表接口行为正确。
-- **AdminPage chunk ~629KB**：vite 构建警告 >500KB 是已知问题，不是你改出来的。
+- **单测覆盖仍不完整**：已覆盖 utils、部分 service 与关键路由契约，但大量 service/路由分支、真实 D1 与 DO 行为仍无测试（见第 8 节）；看到「测试通过」不代表接口行为正确。
 - **`backend/wrangler.toml` 缺 `run_worker_first`**（根 `wrangler.toml` 有）：现状靠 `assets_navigation_prefers_asset_serving` 只拦导航请求、API 不受影响，故未修；动它之前先弄清两份配置的关系（3.1）。
 - **迁移顺序写死在 migrate.sh**：新建 schema 文件忘了登记 → 线上表缺失，且本地重放验证不出（本地库早建好了）。新文件必须改 migrate.sh。
+- **文档版本头三处并存**：README / API / ARCHITECTURE / DEPLOYMENT / QUICKSTART 各有一个版本号，发版漏改会与 package.json 漂移；发版时统一检查（见第 7 节）。
 - **缓存失效**：改了被 KV 缓存的数据（站点配置、文章列表等）不失效 key → 线上「改了没生效」。
 - **主题硬编码色**：`check-theme.sh` 放行名单里 `bg-slate-800/900` 等深色是暗色场景特例，不代表可以在新代码里随意用灰阶。
 

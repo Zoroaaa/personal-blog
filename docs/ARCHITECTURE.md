@@ -1,640 +1,302 @@
-# 系统架构文档
+# 系统架构
 
-本文档详细介绍 Personal Blog 博客系统的技术架构、设计决策和实现细节。
+Personal Blog 采用 Cloudflare 全栈：**单个 Worker（`blog`）同时承载 React SPA 静态资源与 Hono API**，同域部署；数据与基础设施由 D1 / KV / R2 / Durable Object / Cron 提供。
 
-**版本**: v1.4.0  
-**更新日期**: 2026-02-17
-
----
-
-## 目录
-
-- [架构概览](#架构概览)
-- [技术栈](#技术栈)
-- [前端架构](#前端架构)
-- [后端架构](#后端架构)
-- [数据库设计](#数据库设计)
-- [缓存策略](#缓存策略)
-- [安全设计](#安全设计)
-- [性能优化](#性能优化)
-- [扩展性设计](#扩展性设计)
+**版本**: v1.5.0
+**更新日期**: 2026-12-01
 
 ---
 
-## 架构概览
-
-### 整体架构
-
-Personal Blog 采用现代化的前后端分离架构，基于 Cloudflare 边缘计算平台构建，实现全球低延迟访问。
+## 整体架构
 
 ```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                              客户端层                                        │
-├─────────────────────────────────────────────────────────────────────────────┤
-│  ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐             │
-│  │   桌面浏览器     │  │   移动浏览器     │  │   搜索引擎爬虫   │             │
-│  └─────────────────┘  └─────────────────┘  └─────────────────┘             │
-└─────────────────────────────────────────────────────────────────────────────┘
-                                    │
-                                    ▼
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                           Cloudflare 边缘层                                  │
-├─────────────────────────────────────────────────────────────────────────────┤
-│  ┌─────────────────────────────────────────────────────────────────────┐   │
-│  │                    Cloudflare CDN (全球300+节点)                     │   │
-│  │  - 静态资源缓存                                                       │   │
-│  │  - DDoS 防护                                                         │   │
-│  │  - SSL 终止                                                          │   │
-│  │  - 智能路由                                                          │   │
-│  └─────────────────────────────────────────────────────────────────────┘   │
-│                                    │                                        │
-│                                    ▼                                        │
-│  ┌─────────────────────────────────────────────────────────────────────┐   │
-│  │                  Cloudflare Worker (blog)                           │   │
-│  │  ┌───────────────────────────┐   ┌───────────────────────────┐      │   │
-│  │  │ 静态资源 (frontend/dist)   │   │ Worker 脚本 (Hono)         │      │   │
-│  │  │                           │   │                           │      │   │
-│  │  │ - React 18 SPA            │   │ - /api/*                  │      │   │
-│  │  │ - Vite 构建               │   │ - TypeScript / JWT 认证    │      │   │
-│  │  │ - Tailwind CSS            │   │ - D1 / KV / R2 / DO       │      │   │
-│  │  │ - Zustand 状态管理         │   │ - Cron 定时任务            │      │   │
-│  │  └───────────────────────────┘   └───────────────────────────┘      │   │
-│  └─────────────────────────────────────────────────────────────────────┘   │
-└─────────────────────────────────────────────────────────────────────────────┘
-                                    │
-                                    ▼
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                           数据存储层                                         │
-├─────────────────────────────────────────────────────────────────────────────┤
-│  ┌─────────────────┐  ┌─────────────────┐  ┌─────────────────┐             │
-│  │   D1 数据库      │  │   R2 存储       │  │   KV 缓存       │             │
-│  │   (SQLite)      │  │   (对象存储)     │  │   (键值存储)    │             │
-│  │                 │  │                 │  │                 │             │
-│  │  - 用户数据      │  │  - 图片文件     │  │  - 会话缓存     │             │
-│  │  - 文章内容      │  │  - 附件文件     │  │  - 热点数据     │             │
-│  │  - 评论数据      │  │  - 头像图片     │  │  - 限流计数     │             │
-│  │  - 通知私信      │  │                 │  │                 │             │
-│  └─────────────────┘  └─────────────────┘  └─────────────────┘             │
-└─────────────────────────────────────────────────────────────────────────────┘
-                                    │
-                                    ▼
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                           第三方服务层                                       │
-├─────────────────────────────────────────────────────────────────────────────┤
-│  ┌─────────────────┐  ┌─────────────────┐                                  │
-│  │   Resend        │  │   GitHub OAuth  │                                  │
-│  │   (邮件服务)     │  │   (第三方登录)   │                                  │
-│  └─────────────────┘  └─────────────────┘                                  │
-└─────────────────────────────────────────────────────────────────────────────┘
+浏览器 / 爬虫
+      │
+      ▼
+Cloudflare CDN（SSL、DDoS、缓存）
+      │
+      ▼
+Worker: blog
+  ├── 静态资源 frontend/dist（React SPA，路由级懒加载）
+  ├── Hono API /api/*
+  ├── SEO：/posts/* meta 注入、/sitemap.xml
+  ├── Feed：/feed.xml、/feed.json
+  ├── 媒体：/api/media/*（R2 私有桶代理）
+  └── Cron */15 * * * *（定时发布 + 邮件汇总 + 每日清理）
+      │
+      ├── D1（业务数据）
+      ├── KV（验证码、Token 黑名单、配置缓存）
+      ├── R2（图片 / 附件）
+      ├── Durable Object RateLimiter（原子限流）
+      ├── Resend（邮件）
+      └── GitHub OAuth（登录）
 ```
 
-### 设计原则
+设计原则：
 
-1. **边缘优先**: 所有计算在离用户最近的边缘节点执行
-2. **无服务器架构**: 无需管理服务器，自动扩缩容
-3. **成本优化**: 免费额度足够个人博客使用
-4. **安全默认**: 内置 DDoS 防护、SSL 加密
-5. **开发体验**: TypeScript 全栈，类型安全
+1. **同域单 Worker**：没有独立前端站点，API 与页面共用域名；生产不设置 `VITE_API_URL`。
+2. **幂等数据库**：`database/*.sql` 全部可重复执行，`scripts/migrate.sh` 按固定顺序整套重放。
+3. **约定优先**：统一响应、统一错误类、单一 API 客户端、语义化主题 token；能自动化的（typecheck、vitest、主题检查）不进文档靠人记。
+4. **失败可降级**：首页聚合允许辅助数据局部失败；主数据（文章列表）失败才整页报错。
 
 ---
 
 ## 技术栈
 
-### 前端技术栈
+### 前端
 
-| 技术 | 版本 | 用途 | 选择理由 |
-|------|------|------|---------|
-| React | 18.2.0 | UI 框架 | 生态丰富、社区活跃、性能优秀 |
-| TypeScript | 5.2.2 | 类型系统 | 类型安全、开发体验好 |
-| Vite | 7.3.1 | 构建工具 | 快速冷启动、HMR、优化构建 |
-| Tailwind CSS | 3.4.0 | 样式框架 | 原子化 CSS、快速开发 |
-| Zustand | 4.4.7 | 状态管理 | 轻量、简单、TypeScript 友好 |
-| React Router | 6.21.0 | 路由管理 | 声明式路由、代码分割 |
-| React Markdown | 9.0.1 | Markdown 渲染 | 安全、可扩展 |
-| Framer Motion | 12.34.0 | 动画效果 | 声明式动画、性能优秀 |
-| date-fns | 3.0.6 | 日期处理 | 轻量、模块化 |
+| 技术 | 版本 | 用途 |
+|------|------|------|
+| React | 18.2 | UI |
+| TypeScript | 5.2 | 类型 |
+| Vite | 7.3 | 构建 / dev server |
+| Tailwind CSS | 3.4 | 样式（语义 token） |
+| Zustand | 4.4 | auth / theme / notification |
+| React Router | 6.21 | 路由 |
+| react-markdown + remark-gfm | 9 / 4 | Markdown |
+| highlight.js + lowlight | 11 / 3 | 代码高亮，按语言动态加载 |
+| DOMPurify | 3.4 | HTML 消毒 |
+| Vitest + jsdom + Testing Library | 5.1 | 单测 |
 
-### 后端技术栈
+### 后端
 
-| 技术 | 版本 | 用途 | 选择理由 |
-|------|------|------|---------|
-| Hono | 4.11.9 | Web 框架 | 轻量、快速、TypeScript 原生支持 |
-| Cloudflare Workers | - | 运行时 | 边缘计算、全球部署、免费额度 |
-| Cloudflare D1 | - | 数据库 | SQLite 兼容、边缘部署 |
-| Cloudflare R2 | - | 对象存储 | S3 兼容、无出站费用 |
-| Cloudflare KV | - | 缓存 | 边缘缓存、低延迟 |
-| bcryptjs | 3.0.3 | 密码哈希 | 安全、兼容性好 |
-| jose | 5.9.6 | JWT 处理 | 现代化、支持多种算法 |
+| 技术 | 版本 | 用途 |
+|------|------|------|
+| Hono | 4.11 | HTTP 框架 |
+| Workers | - | 运行时 |
+| D1 | - | SQLite |
+| KV | - | 短期缓存 / 黑名单 / 验证码 |
+| R2 | - | 对象存储 |
+| Durable Object | - | 限流计数器 |
+| bcryptjs | 3.0 | 密码哈希（12 轮） |
+| Resend | - | 邮件 |
+| Vitest | 5.1 | 单测（Node 环境 + 手写 D1/DO stub） |
 
 ---
 
-## 前端架构
+## 前端
 
-### 目录结构
+### 目录
 
 ```
 frontend/src/
-├── pages/                    # 页面组件（路由级别）
-│   ├── HomePage.tsx          # 首页
-│   ├── PostPage.tsx          # 文章详情
-│   ├── LoginPage.tsx         # 登录页
-│   ├── AdminPage.tsx         # 管理后台
-│   ├── SearchPage.tsx        # 搜索页
-│   ├── ProfilePage.tsx       # 个人中心
-│   ├── ReadingHistoryPage.tsx # 阅读历史
-│   ├── AccountSettingsPage.tsx # 账号设置
-│   ├── ColumnPage.tsx        # 专栏详情
-│   ├── CategoryPage.tsx      # 分类页
-│   ├── TagPage.tsx           # 标签页
-│   ├── AboutPage.tsx         # 关于页面
-│   ├── ConfigPage.tsx        # 配置页面
-│   ├── NotificationCenter.tsx # 通知中心
-│   ├── NotificationSettings.tsx # 通知设置
-│   ├── MessageSettings.tsx   # 私信设置
-│   ├── MessagesPage.tsx      # 私信列表
-│   ├── NewMessagePage.tsx    # 发起新私信
-│   ├── ThreadPage.tsx        # 私信会话
-│   ├── ApiTestPage.tsx       # API测试页
-│   ├── NotFoundPage.tsx      # 404页面
-│   └── admin/                # 管理页面
-│       └── SystemNotificationPage.tsx
-├── components/               # 可复用组件
-│   ├── Layout.tsx            # 布局组件
-│   ├── Navbar.tsx            # 导航栏
-│   ├── Footer.tsx            # 页脚
-│   ├── PostCard.tsx          # 文章卡片
-│   ├── CommentSection.tsx    # 评论组件
-│   ├── Sidebar.tsx           # 侧边栏
-│   ├── HotPostsWidget.tsx    # 热门文章组件（v1.4.0新增）
-│   ├── PostNavigation.tsx    # 上下篇导航（v1.4.0新增）
-│   ├── RecommendedPosts.tsx  # 推荐文章（v1.4.0新增）
+├── pages/           # 路由级页面，全部 lazy()
+│   ├── admin/SystemNotificationPage.tsx
 │   └── ...
-├── stores/                   # Zustand 状态管理
-│   ├── authStore.ts          # 认证状态
-│   ├── themeStore.ts         # 主题状态（v1.4.0增强）
-│   └── notificationStore.ts  # 通知状态
-├── hooks/                    # 自定义 Hooks
-│   ├── useAuth.ts            # 认证 Hook
-│   ├── useTheme.ts           # 主题 Hook
+├── components/      # 通用组件 + home / post / post-editor / config 子目录
+├── hooks/           # 数据编排（useHomeData、usePostDetail、useSiteConfig...）
+├── stores/          # authStore、themeStore、notificationStore
+├── utils/
+│   ├── api.ts       # 唯一 API 客户端（Bearer、401 单飞刷新、统一解包）
+│   ├── sanitizeHtml.ts
 │   └── ...
-├── utils/                    # 工具函数
-│   ├── api.ts                # API 请求封装
-│   ├── helpers.ts            # 通用工具
-│   └── constants.ts          # 常量定义
-├── types/                    # TypeScript 类型定义
-│   ├── index.ts              # 类型导出
-│   └── ...
-├── App.tsx                   # 应用入口
-└── main.tsx                  # 渲染入口
+└── App.tsx          # 路由 + 全局配置 + ErrorBoundary + ToastProvider
 ```
 
-### 状态管理
+### 路由
 
-使用 Zustand 进行状态管理，主要包含以下 Store：
+| 路径 | 页面 |
+|------|------|
+| `/` | 首页 |
+| `/archive` | 归档 |
+| `/posts/:slug` | 文章详情 |
+| `/search` | 搜索 |
+| `/login` | 登录 / 注册 |
+| `/admin`、`/admin/config`、`/admin/notifications` | 管理后台 |
+| `/profile` | 个人中心 |
+| `/reading-history` | 阅读历史 |
+| `/account-settings` | 账号设置 |
+| `/columns/:slug`、`/categories/:slug`、`/tags/:slug` | 专栏 / 分类 / 标签 |
+| `/about` | 关于 |
+| `/notifications`、`/notification-settings` | 通知中心 / 设置 |
+| `/messages`、`/messages/new`、`/messages/:threadId` | 私信 |
+| `*` | 404 |
 
-#### authStore（认证状态）
+### 状态与数据
 
-```typescript
-interface AuthState {
-  user: User | null;
-  isAuthenticated: boolean;
-  isLoading: boolean;
-  login: (email: string, password: string) => Promise<void>;
-  logout: () => void;
-  checkAuth: () => Promise<void>;
-}
-```
+- Zustand 只存客户端状态：`auth`（用户与会话）、`theme`（明暗/主色/字号）、`notification`（未读提示）。
+- 服务端数据由 hooks 持有，不进全局 store；所有请求经 `utils/api.ts` 的 `apiRequest`。
+- 401 处理区分 `TOKEN_EXPIRED`（静默刷新后重放）与其他未授权（回登录）。
+- Markdown 渲染走 react-markdown；用户 HTML 必须经 `sanitizeHtml.ts`（DOMPurify）。
 
-#### themeStore（主题状态）- v1.4.0 增强
+### 主题
 
-```typescript
-interface ThemeState {
-  mode: 'light' | 'dark' | 'system';
-  primaryColor: string;      // v1.4.0新增：自定义主色调
-  fontSize: 'small' | 'medium' | 'large';  // v1.4.0新增：字体大小
-  setMode: (mode: 'light' | 'dark' | 'system') => void;
-  setPrimaryColor: (color: string) => void;
-  setFontSize: (size: 'small' | 'medium' | 'large') => void;
-}
-```
-
-### 路由设计
-
-```typescript
-const routes = [
-  { path: '/', element: <HomePage /> },
-  { path: '/posts/:slug', element: <PostPage /> },
-  { path: '/login', element: <LoginPage /> },
-  { path: '/admin/*', element: <AdminPage />, protected: true },
-  { path: '/search', element: <SearchPage /> },
-  { path: '/profile', element: <ProfilePage />, protected: true },
-  { path: '/reading-history', element: <ReadingHistoryPage />, protected: true },
-  { path: '/account-settings', element: <AccountSettingsPage />, protected: true },
-  { path: '/columns/:slug', element: <ColumnPage /> },
-  { path: '/categories/:slug', element: <CategoryPage /> },
-  { path: '/tags/:slug', element: <TagPage /> },
-  { path: '/about', element: <AboutPage /> },
-  { path: '/notifications', element: <NotificationCenter />, protected: true },
-  { path: '/messages', element: <MessagesPage />, protected: true },
-  { path: '/messages/:threadId', element: <ThreadPage />, protected: true },
-  { path: '*', element: <NotFoundPage /> },
-];
-```
-
-### 组件设计原则
-
-1. **单一职责**: 每个组件只负责一件事
-2. **组合优于继承**: 使用组合模式构建复杂组件
-3. **受控组件**: 表单组件使用受控模式
-4. **性能优化**: 使用 memo、useMemo、useCallback 优化渲染
+颜色只使用语义 token（`bg-background`、`text-foreground`、`bg-card`、`border-border`、`bg-muted`、`text-muted-foreground`、`bg-primary` 等）。主色以 `--primary-rgb` 空格分隔通道配合 `rgb(var(--primary-rgb) / <alpha-value>)`，保证透明度修饰类可用。硬编码色由 `frontend/check-theme.sh` 拦截，例外行需标 `// THEME-OK`。详见 [THEME_GUIDE.md](../frontend/THEME_GUIDE.md)。
 
 ---
 
-## 后端架构
+## 后端
 
-### 目录结构
+### 目录
 
 ```
 backend/src/
-├── index.ts                  # 应用入口
-├── routes/                   # API 路由
-│   ├── auth.ts               # 认证路由
-│   ├── posts.ts              # 文章路由
-│   ├── columns.ts            # 专栏路由
-│   ├── comments.ts           # 评论路由
-│   ├── admin.ts              # 管理路由
-│   ├── categories.ts         # 分类路由
-│   ├── config.ts             # 配置路由
-│   ├── upload.ts             # 上传路由
-│   ├── analytics.ts          # 统计路由
-│   ├── notifications.ts      # 通知路由
-│   ├── adminNotifications.ts # 管理员通知路由
-│   ├── messages.ts           # 私信路由
-│   ├── users.ts              # 用户路由
-│   └── users/                # 用户子路由
-│       ├── notificationSettings.ts
-│       └── messageSettings.ts
-├── middleware/               # 中间件
-│   ├── auth.ts               # 认证中间件
-│   ├── rateLimit.ts          # 限流中间件
-│   └── requestLogger.ts      # 请求日志
-├── services/                 # 业务服务层
-│   ├── digestService.ts      # 邮件汇总服务
-│   ├── doNotDisturb.ts       # 免打扰服务
-│   ├── emailVerificationService.ts
-│   ├── mentionService.ts     # @提及服务
-│   ├── messageService.ts     # 私信服务
-│   ├── messageSettingsService.ts
-│   ├── notificationService.ts
-│   ├── notificationSettingsService.ts
-│   └── postService.ts        # 文章服务
-├── utils/                    # 工具函数
-│   ├── cache.ts              # 缓存工具
-│   ├── jwt.ts                # JWT 工具
-│   ├── queryOptimizer.ts     # 查询优化
-│   ├── resend.ts             # 邮件发送
-│   ├── response.ts           # 响应格式化
-│   ├── softDeleteHelper.ts   # 软删除助手
-│   └── validation.ts         # 数据验证
-├── types/                    # 类型定义
-│   └── index.ts
-└── config/                   # 配置文件
-    └── index.ts
+├── index.ts                 # 中间件、路由注册、onError、Cron、Feed/SEO/媒体
+├── routes/                  # HTTP 入口：鉴权 → 校验 → service → 响应
+│   ├── home.ts              # 首页聚合
+│   ├── posts.ts             # 文章、搜索、互动、定时、阅读历史
+│   ├── auth.ts              # 注册/登录/OAuth/Refresh/账号
+│   ├── admin.ts             # 后台管理 + 导出
+│   ├── ...
+│   └── users/               # 通知设置、私信设置
+├── services/                # 业务编排 + 大部分 SQL
+│   ├── postService.ts
+│   ├── configService.ts     # 配置读取 / feature 开关 / KV 缓存
+│   ├── scheduleService.ts   # 定时发布
+│   ├── feedService.ts       # RSS / JSON Feed
+│   ├── seoService.ts        # sitemap / meta
+│   ├── exportService.ts     # 管理端导出
+│   ├── digestService.ts     # 邮件汇总
+│   └── ...
+├── repositories/            # 复杂查询（postRepository）
+├── middleware/              # auth / rateLimit / requestLogger
+├── durableObjects/          # RateLimiter
+├── utils/                   # response / errors / jwt / cache / logger / validation ...
+└── config/constants.ts      # 全局常量
 ```
 
-### API 路由设计
-
-#### RESTful API 规范
+### 请求流水线
 
 ```
-GET    /api/posts           # 获取文章列表
-GET    /api/posts/:id       # 获取单篇文章
-POST   /api/posts           # 创建文章
-PUT    /api/posts/:id       # 更新文章
-DELETE /api/posts/:id       # 删除文章
-
-GET    /api/posts/hot       # 获取热门文章（v1.4.0新增）
-GET    /api/posts/:id/related # 获取相关文章（v1.4.0新增）
-GET    /api/posts/:id/neighbors # 获取上下篇（v1.4.0新增）
+env 校验 → 请求日志 → CORS → 全局限流（300 次/分钟/IP）
+        → 路由级鉴权（requireAuth / requireAdmin）
+        → 参数校验（utils/validation.ts）
+        → service / repository
+        → successResponse(...) 或抛 AppError
+        → app.onError 统一映射状态码与 code
 ```
 
-### 中间件架构
+- `index.ts` 的 `app.onError` 是唯一错误出口；路由不手写错误状态码映射。
+- 业务错误抛 `utils/errors.ts` 的 `AppError` 子类；service 结果对象由 `appErrorFromResult` 转换。
+- 日志统一 `createModuleLogger('模块')`，不新增裸 `console.*`。
 
-```typescript
-// 请求处理流程
-app.use('*', cors())           // CORS 处理
-app.use('*', logger())         // 日志记录
-app.use('*', rateLimit())      // 限流
-app.use('/api/*', auth())      // 认证（需要认证的路由）
-app.route('/api', routes)      // 业务路由
-app.notFound(notFoundHandler)  // 404 处理
-app.onError(errorHandler)      // 错误处理
-```
+### 定时任务（Cron `*/15 * * * *`）
 
-### 服务层设计
-
-服务层封装业务逻辑，提供可复用的业务方法：
-
-```typescript
-// postService.ts
-export class PostService {
-  // 获取热门文章（v1.4.0新增）
-  static async getHotPosts(limit: number): Promise<Post[]>
-  
-  // 获取相关推荐文章（v1.4.0新增）
-  static async getRelatedPosts(postId: number, limit: number): Promise<Post[]>
-  
-  // 获取上下篇文章（v1.4.0新增）
-  static async getNeighbors(postId: number): Promise<{ prev: Post | null, next: Post | null }>
-  
-  // 文章置顶（v1.4.0新增）
-  static async togglePin(postId: number, isPinned: boolean): Promise<void>
-}
-```
+1. `ScheduleService.publishDue`：发布到期的定时文章；
+2. `processDigestQueue`：处理 daily / weekly 邮件汇总到期项；
+3. 每天 08:00 UTC 那次额外清理过期 Refresh Token 与 30 天前已发送的汇总队列项。
 
 ---
 
-## 数据库设计
+## 数据库
 
-### 表结构概览
+### 表清单（`database/schema-v1.1-base.sql` → `v1.3` → `v1.4` → `v1.5`）
 
-| 表名 | 说明 | 主要字段 |
-|------|------|---------|
-> 以 `database/schema-v1.1-base.sql` + `v1.3` + `v1.4` + `v1.5` 的实际 CREATE TABLE 为准（共 22 张表，含 FTS 虚拟表）。
+共 23 张表（含 FTS5 虚拟表与 `schema_version`）：
 
-| 表名 | 用途 | 关键字段 |
-| --- | --- | --- |
-| users | 用户表 | id, username, email, password_hash, role, status, deleted_at |
-| oauth_tokens | OAuth 令牌 | id, user_id, provider, access_token, token_type |
-| posts | 文章表 | id, title, slug, content, author_id, status, visibility, view_count, is_pinned |
-| posts_fts | 全文检索虚拟表 | title, content（FTS5，触发器维护） |
-| post_tags | 文章-标签关联 | post_id, tag_id |
-| comments | 评论表 | id, post_id, user_id, parent_id, content, status, reply_count |
-| likes | 点赞表（文章/评论共用） | id, user_id, post_id, comment_id |
-| favorites | 收藏表 | id, user_id, post_id |
-| view_history | 浏览事件 | id, post_id, user_id, ip_address, created_at |
-| reading_history | 阅读历史 | id, user_id, post_id, last_read_at, read_percentage |
-| categories | 分类表 | id, name, slug, post_count |
-| tags | 标签表 | id, name, slug, post_count |
-| columns | 专栏表 | id, name, slug, author_id, post_count, total_view_count |
-| site_config | 站点配置 | id, key, value, type, category |
-| notifications | 通知表（系统公告 user_id=0 + 互动通知） | id, user_id, type, subtype, is_read, is_active, deleted_at |
-| notification_reads | 系统公告每用户已读回执 | id, notification_id, user_id, is_read, UNIQUE(notification_id,user_id) |
-| notification_settings | 通知设置 | id, user_id, system_email, interaction_*, dnd_*, digest_* |
-| messages | 私信表 | id, sender_id, recipient_id, thread_id, reply_to_id, is_recalled, message_type |
-| message_settings | 私信设置 | id, user_id, email_notification, respect_dnd, allow_strangers |
-| email_digest_queue | 邮件汇总队列 | id, user_id, notification_id, digest_type, scheduled_at, is_sent |
-| refresh_tokens | 刷新令牌 | id, user_id, token_hash, expires_at, revoked_at |
-| post_schedules | 定时发布（post_id 主键，cron 到点改 posts.status） | post_id, publish_at, created_by, created_at |
+| 表 | 用途 |
+|----|------|
+| `users` | 用户（`deleted_at` 软删） |
+| `oauth_tokens` | OAuth 令牌 |
+| `categories` / `tags` / `columns` | 分类 / 标签 / 专栏 |
+| `posts` | 文章（内容、状态、置顶、密码、计数） |
+| `posts_fts` | FTS5 全文索引（触发器维护） |
+| `post_tags` | 文章-标签 |
+| `comments` | 评论（嵌套、审核、软删） |
+| `likes` | 文章 / 评论点赞 |
+| `favorites` | 收藏 |
+| `view_history` | 浏览事件 |
+| `reading_history` | 阅读历史与进度 |
+| `site_config` | 站点配置（含 `feature_*` 开关） |
+| `notifications` | 系统公告与互动通知 |
+| `notification_reads` | 系统公告逐用户已读回执 |
+| `notification_settings` | 通知设置 |
+| `messages` | 私信 |
+| `message_settings` | 私信设置 |
+| `email_digest_queue` | 邮件汇总队列 |
+| `refresh_tokens` | Refresh Token（哈希存储、可撤销） |
+| `post_schedules` | 定时发布（`post_id` 主键） |
+| `schema_version` | 迁移版本记录 |
 
-### 核心表设计
+### 迁移
 
-#### 计数与软删规则（与 database/schema-v1.1-base.sql 触发器一致）
+| 顺序 | 文件 | 内容 |
+|------|------|------|
+| 1 | `schema-v1.1-base.sql` | 基础表、触发器、FTS、配置种子 |
+| 2 | `schema-v1.3-notification-messaging.sql` | 通知、通知设置、私信、汇总队列 |
+| 3 | `schema-v1.4-refresh-tokens.sql` | Refresh Token |
+| 4 | `schema-v1.5-scheduled-publish.sql` | `post_schedules` |
 
-- `users.post_count` / `users.comment_count`：**已废弃死列**（无维护触发器恒为 0），代码禁止读取；用户文章/评论数用子查询实时统计（`userService.getUserProfile`、`analyticsService.getUserAnalytics`）。列保留是因幂等重放不便删列。
-- `posts.comment_count`（含父评论 `reply_count`）由触发器统一维护，计数口径 = `status='approved' AND deleted_at IS NULL`：`trg_comments_insert`（approved 才 +1）、`trg_comments_status_change`（审核流转跨计入边界时增减）、`trg_comments_soft_delete`（仅 OLD.status='approved' 才 -1）、`trg_comments_hard_delete`（仅曾计入的行才 -1，`trg_comments_delete` 已并入移除避免双减）。触发器写法为 `DROP TRIGGER IF EXISTS + CREATE` 保证幂等重放可更新定义。
-- `posts.view_count` 唯一自增入口：文章详情页 `getPostBySlug` 成功后的 waitUntil 自增；`analytics/track` 只写 `view_history` 事件，不再自增（避免双计）。
-- 公开文章出口的软删过滤统一走 `postService.buildPostVisibilityWhere`（文章未软删 + 作者未软删），列表/count 同条件，防止被删作者文章漏出、分页 total 虚高。
+规则：
 
-#### posts 表（文章表）
+- 所有语句必须幂等（`IF NOT EXISTS` / `INSERT OR IGNORE` / `INSERT OR REPLACE`）；
+- 新文件必须登记进 `scripts/migrate.sh`，顺序不可调换；
+- 本地运行 `npm run migrate -- blog-db` 至少两遍验证可重放；远程迁移只由 CI 执行。
 
-```sql
-CREATE TABLE posts (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  title TEXT NOT NULL,
-  slug TEXT UNIQUE NOT NULL,
-  content TEXT NOT NULL,
-  excerpt TEXT,
-  cover_image TEXT,
-  author_id INTEGER NOT NULL,
-  column_id INTEGER,
-  category_id INTEGER,
-  status TEXT DEFAULT 'draft',
-  is_pinned INTEGER DEFAULT 0,        -- v1.4.0新增：置顶标记
-  is_password_protected INTEGER DEFAULT 0,
-  password_hash TEXT,
-  view_count INTEGER DEFAULT 0,
-  like_count INTEGER DEFAULT 0,
-  comment_count INTEGER DEFAULT 0,
-  seo_title TEXT,
-  seo_description TEXT,
-  seo_keywords TEXT,
-  created_at TEXT DEFAULT (datetime('now')),
-  updated_at TEXT DEFAULT (datetime('now')),
-  published_at TEXT,
-  deleted_at TEXT,
-  FOREIGN KEY (author_id) REFERENCES users(id),
-  FOREIGN KEY (column_id) REFERENCES columns(id),
-  FOREIGN KEY (category_id) REFERENCES categories(id)
-);
+### 计数与软删
 
--- 索引
-CREATE INDEX idx_posts_slug ON posts(slug);
-CREATE INDEX idx_posts_status ON posts(status);
-CREATE INDEX idx_posts_is_pinned ON posts(is_pinned);  -- v1.4.0新增
-CREATE INDEX idx_posts_view_count ON posts(view_count DESC);  -- 热门文章
-CREATE INDEX idx_posts_published_at ON posts(published_at DESC);
-```
-
-#### users 表（用户表）
-
-```sql
-CREATE TABLE users (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  email TEXT UNIQUE NOT NULL,
-  password TEXT,
-  username TEXT,
-  avatar TEXT,
-  bio TEXT,
-  role TEXT DEFAULT 'user',
-  is_email_verified INTEGER DEFAULT 0,
-  github_id TEXT,
-  is_deleted INTEGER DEFAULT 0,
-  created_at TEXT DEFAULT (datetime('now')),
-  updated_at TEXT DEFAULT (datetime('now'))
-);
-
-CREATE INDEX idx_users_email ON users(email);
-CREATE INDEX idx_users_github_id ON users(github_id);
-```
-
-### 数据库迁移历史
-
-| 版本 | 迁移文件 | 变更内容 |
-|------|---------|---------|
-| v1.1 | schema-v1.1-base.sql | 基础表结构 |
-| v1.3 | schema-v1.3-notification-messaging.sql | 通知和私信系统 |
-| v1.4 | migration-v1.4-message-recall.sql | 消息撤回功能 |
-| v1.9 | migration-v1.9-post-pinning.sql | 文章置顶功能 |
-| v1.5 | schema-v1.5-scheduled-publish.sql | 定时发布（post_schedules 表，cron 发布） |
+- `users.post_count` / `users.comment_count` 是**废弃死列**（无维护触发器），代码禁止读取；用户文章/评论数用子查询实时统计。
+- `posts.comment_count` / `comments.reply_count` 由触发器维护，口径为 `status='approved' AND deleted_at IS NULL`。
+- `posts.view_count` 唯一自增入口：文章详情读取成功后的 `waitUntil`；`/api/analytics/track` 只写 `view_history`。
+- 公开文章出口统一经 `postService.buildPostVisibilityWhere`（文章与作者均未软删），列表与 `count` 同条件。
 
 ---
 
-## 缓存策略
+## 缓存
 
-### KV 缓存使用
+KV 只用于必要场景（额度有限），清单维护在 `utils/cache.ts` 文件头：
 
-```typescript
-// 缓存策略
-const CACHE_TTL = {
-  posts: 300,           // 文章列表：5分钟
-  post: 3600,           // 单篇文章：1小时
-  hotPosts: 600,        // 热门文章：10分钟（v1.4.0新增）
-  categories: 3600,     // 分类：1小时
-  tags: 3600,           // 标签：1小时
-  config: 86400,        // 配置：24小时
-};
+| Key | 用途 | TTL |
+|-----|------|-----|
+| `blacklist:{token}` | 登出后的 Token 黑名单 | 与 Refresh Token 一致（7 天） |
+| `email_verify:{type}:{email}` | 邮箱验证码 | 600 秒 |
+| `email_verify_rate:{email}` | 验证码发送频率 | 3600 秒 |
+| `site_config:{key}` | 站点配置 / feature 开关 | 60 秒（写配置时主动失效） |
 
-// 缓存键命名规范
-const CACHE_KEYS = {
-  posts: 'posts:list',
-  post: (id: number) => `post:${id}`,
-  hotPosts: 'posts:hot',
-  relatedPosts: (id: number) => `post:${id}:related`,
-  categories: 'categories:all',
-  tags: 'tags:all',
-};
-```
-
-### 缓存失效策略
-
-- **写时失效**: 数据更新时主动清除相关缓存
-- **定时刷新**: 热点数据定时刷新
-- **LRU 淘汰**: KV 自动淘汰最少使用的数据
+Feed、文章列表、热门文章等**不做 KV 缓存**，避免发文章后长时间不更新。缓存读写一律经 `safeGetCache` / `safePutCache` / `safeDeleteCache`，KV 未绑定时安全退化。
 
 ---
 
-## 安全设计
+## 安全
 
-### 认证机制
+| 措施 | 实现 |
+|------|------|
+| 密码 | bcrypt 12 轮 |
+| Access Token | JWT，2 小时；`TOKEN_EXPIRED` 触发前端静默刷新 |
+| Refresh Token | 7 天，哈希入库，可撤销；每日清理过期项 |
+| 登出 | Access Token 进 KV 黑名单，Refresh Token 撤销 |
+| GitHub OAuth | 一次性 `state`（KV，10 分钟），防登录 CSRF |
+| 邮箱验证码 | 6 位，10 分钟；单码最多校验 5 次，超限作废；发送有频率限制 |
+| 限流 | Durable Object `RateLimiter` 原子计数：全局 300 次/分钟/IP，登录/注册/验证码/评论/私信/上传/文章密码各有独立阈值 |
+| 上传 | 扩展名 + 文件魔数校验；大小阈值来自 `site_config` |
+| 文件访问 | `/api/media/*` 代理私有 R2；图片内联，其他附件强制下载，`nosniff` + `CSP: sandbox` |
+| SQL | 全部参数化查询 |
+| XSS | React 转义 + DOMPurify 消毒用户 HTML |
+| 软删 | 查询统一过滤已删数据，避免从统计、搜索、Feed 漏出 |
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                      认证流程                                │
-├─────────────────────────────────────────────────────────────┤
-│                                                             │
-│  1. 用户登录                                                │
-│     │                                                       │
-│     ▼                                                       │
-│  2. 验证邮箱/密码 或 GitHub OAuth                           │
-│     │                                                       │
-│     ▼                                                       │
-│  3. 生成 JWT Token（有效期7天）                             │
-│     │                                                       │
-│     ▼                                                       │
-│  4. 返回 Token 给客户端                                     │
-│     │                                                       │
-│     ▼                                                       │
-│  5. 客户端存储 Token（localStorage）                        │
-│     │                                                       │
-│     ▼                                                       │
-│  6. 后续请求携带 Token（Authorization: Bearer xxx）         │
-│     │                                                       │
-│     ▼                                                       │
-│  7. 服务端验证 Token 有效性                                 │
-│                                                             │
-└─────────────────────────────────────────────────────────────┘
-```
-
-### 安全措施
-
-| 安全措施 | 实现方式 |
-|---------|---------|
-| 密码存储 | bcrypt 哈希（10轮） |
-| JWT 签名 | HS256 算法，密钥长度 ≥ 32 字符 |
-| CORS | 白名单机制，仅允许指定域名 |
-| 限流 | KV 计数，IP 维度限流 |
-| 文件上传 | 魔数验证，限制文件类型和大小 |
-| SQL 注入 | 参数化查询 |
-| XSS | React 自动转义 + DOMPurify |
-| CSRF | SameSite Cookie + Token 验证 |
-
-### 文件上传安全
-
-```typescript
-// 文件类型验证（魔数）
-const ALLOWED_TYPES = {
-  'image/jpeg': [0xFF, 0xD8, 0xFF],
-  'image/png': [0x89, 0x50, 0x4E, 0x47],
-  'image/gif': [0x47, 0x49, 0x46, 0x38],
-  'image/webp': [0x52, 0x49, 0x46, 0x46],
-};
-
-// 文件大小限制
-const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
-```
+`RateLimiter` 的类名、`[[migrations]] tag = "v1"`、`RATE_LIMITER` 绑定与 Cron 表达式上线后不可变更。
 
 ---
 
-## 性能优化
+## 性能设计
 
-### 前端优化
-
-1. **代码分割**: 路由级别懒加载
-2. **资源优化**: 图片懒加载、WebP 格式
-3. **缓存策略**: Service Worker 缓存静态资源
-4. **渲染优化**: 虚拟列表、防抖节流
-
-### 后端优化
-
-1. **查询优化**: 索引优化、避免 N+1 查询
-2. **缓存策略**: KV 缓存热点数据
-3. **响应压缩**: Brotli/Gzip 压缩
-4. **边缘计算**: Workers 在边缘节点执行
-
-### 数据库优化
-
-```sql
--- 关键索引
-CREATE INDEX idx_posts_status_published ON posts(status, published_at DESC);
-CREATE INDEX idx_posts_view_count ON posts(view_count DESC);  -- 热门文章
-CREATE INDEX idx_posts_is_pinned ON posts(is_pinned DESC, published_at DESC);  -- 置顶文章
-CREATE INDEX idx_reading_history_user ON reading_history(user_id, read_at DESC);
-CREATE INDEX idx_notifications_user ON notifications(user_id, is_read, created_at DESC);
-```
+- **路由级懒加载**：所有页面 `lazy()`，按访问加载 chunk。
+- **高亮按需加载**：markdown 语法包按语言动态 import；无代码块文章不下载高亮器。
+- **首屏请求聚合**：首页 `GET /api/home`（6 → 2 个请求，含配置）；文章页 `GET /api/posts/:slug/detail`（4 → 2 个）。
+- **未读轮询合并**：私信与通知未读共用单一定时器，页面隐藏暂停，请求 single-flight 去重。
+- **推荐查询**：热度 Top 20 后内存打散，移除 `ORDER BY RANDOM()`。
+- **生产日志**：关闭 `hono/logger`，4xx/5xx 只记录最小定位字段。
 
 ---
 
-## 扩展性设计
+## 测试与质量门禁
 
-### 插件化设计
+| 层级 | 内容 |
+|------|------|
+| 类型 | 双端 `tsc --noEmit` |
+| 主题 | `frontend/check-theme.sh` 拦截硬编码色与主色替身渐变 |
+| 后端单测 | `backend/src/**/__tests__`：utils、`postService` / `configService` / `scheduleService`、路由 401/404/403 与分页上限；D1/DO 用手写 stub |
+| 前端单测 | `frontend/src/**/__tests__`：apiRequest 401 单飞、错误文案映射、sanitizeHtml、markdown 插件、主题 token、Toast / AsyncState |
+| CI | `.github/workflows/deploy.yml`：双端 typecheck → 主题检查 → 后端 vitest → 生产 D1 迁移 → 部署钩子 |
 
-系统采用模块化设计，便于扩展：
-
-```typescript
-// 路由模块化
-import authRoutes from './routes/auth';
-import postRoutes from './routes/posts';
-import commentRoutes from './routes/comments';
-
-app.route('/api/auth', authRoutes);
-app.route('/api/posts', postRoutes);
-app.route('/api/comments', commentRoutes);
-```
-
-### 配置驱动
-
-系统配置存储在数据库中，支持动态修改：
-
-```typescript
-interface SystemConfig {
-  siteName: string;
-  siteDescription: string;
-  postsPerPage: number;
-  enableComments: boolean;
-  enableRegistration: boolean;
-  // ...
-}
-```
-
-### 未来扩展方向
-
-1. **多语言支持**: i18n 国际化
-2. **插件系统**: 支持第三方插件
-3. **API 开放**: 开放 API 供第三方调用
-4. **数据分析**: 更详细的数据分析功能
-5. **AI 功能**: AI 辅助写作、智能推荐
+前端 vitest 目前只在本地 `npm test` 运行，未加入 CI。项目仍无 E2E 与真实 D1 集成测试，接口联调需手动 smoke。
 
 ---
 
-**版本**: v1.4.0 | **更新日期**: 2026-02-17
+## 扩展约定
+
+- 新路由文件必须在 `backend/src/index.ts` 注册；长业务与 SQL 下沉 `services` / `repositories`。
+- 新响应结构必须走 `successResponse` / `errorResponse`，新错误必须用 `AppError` 子类。
+- 新前端请求必须走 `utils/api.ts`，不要在组件里裸写 `fetch`。
+- 新增颜色只能用语义 token；新增主题相关规则同步 `THEME_GUIDE.md`。
+- 新增数据库文件必须更新 `scripts/migrate.sh`、本文档表清单与 `docs/API.md`（如涉及接口）。

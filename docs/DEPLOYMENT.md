@@ -2,8 +2,8 @@
 
 本文档介绍如何从零把 Personal Blog 部署到 Cloudflare：单个 Worker 同时托管前端静态资源与 API，通过 Workers Builds 构建部署，GitHub Actions 在部署前完成类型检查与 D1 迁移。
 
-**版本**: v1.7.0  
-**更新日期**: 2026-11-11
+**版本**: v1.5.0  
+**更新日期**: 2026-12-01
 
 ---
 
@@ -78,7 +78,8 @@
 |------|---------|------|
 | React SPA | Worker 静态资源（`frontend/dist`） | `/`、`/post/:slug` 等所有非 API 路径 |
 | API | Worker 脚本（Hono） | `/api/*` |
-| 定时任务 | 同一 Worker 的 Cron Trigger | `*/15 * * * *` |
+| 定时任务 | 同一 Worker 的 Cron Trigger | `*/15 * * * *`（定时发布 + 邮件汇总 + 每日清理） |
+| 订阅源 / 站点地图 | Worker 脚本 | `/feed.xml`、`/feed.json`、`/sitemap.xml` |
 
 > 本项目历史上是 Pages（前端）+ Workers（后端）分开部署，2026-11 已合并为单 Worker。本文只描述当前架构，不再包含迁移步骤。
 
@@ -92,10 +93,11 @@ push 到 main
    ▼
 GitHub Actions（.github/workflows/deploy.yml）
    1. npm ci
-   2. 后端 typecheck
-   3. 对生产 D1 执行迁移
-   4. 迁移成功后 POST 部署钩子
-   │  （typecheck 或迁移失败 → 不触发部署）
+   2. 双端 typecheck + 主题检查（check-theme.sh）
+   3. 后端 vitest
+   4. 对生产 D1 执行迁移
+   5. 迁移成功后 POST 部署钩子
+   │  （typecheck / 主题检查 / 单测 / 迁移任一失败 → 不触发部署）
    ▼
 Workers Builds（由部署钩子触发）
    1. Build command：npm ci && npm run build → 生成 frontend/dist
@@ -187,6 +189,8 @@ compatibility_flags = ["assets_navigation_prefers_asset_serving"]
 directory = "../frontend/dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
+# API、文章页 meta 注入、sitemap 与 Feed 必须先经过 Worker
+run_worker_first = ["/api/*", "/posts/*", "/sitemap.xml", "/feed.xml", "/feed.json"]
 
 [[d1_databases]]
 binding = "DB"
@@ -399,7 +403,7 @@ https://api.cloudflare.com/client/v4/workers/builds/deploy_hooks/<DEPLOY_HOOK_ID
 
 ## 第四步：GitHub Actions（校验、迁移、触发部署）
 
-`.github/workflows/deploy.yml` 是**唯一的部署入口**：typecheck → D1 迁移 → 调用部署钩子。任何一步失败都不会部署。
+`.github/workflows/deploy.yml` 是**唯一的部署入口**：双端 typecheck → 主题检查 → 后端 vitest → D1 迁移 → 调用部署钩子。任何一步失败都不会部署。
 
 ### 4.1 配置 GitHub Secrets
 
@@ -420,6 +424,7 @@ https://api.cloudflare.com/client/v4/workers/builds/deploy_hooks/<DEPLOY_HOOK_ID
 
 ### 4.3 行为说明
 
+- 门禁顺序：后端 typecheck → 前端 typecheck → 主题检查 → 后端 vitest → 生产 D1 迁移；前置步骤失败不会执行迁移，更不会部署。
 - `WORKERS_DEPLOY_HOOK_URL` 未配置时：钩子步骤在 Actions 里显示为 **skipped**（不是 success），另有一步 `Deployment Skipped Notice` 输出 notice 说明「校验与迁移已通过，但没有部署」。这样不会把「没部署」误读成已上线。
 - 钩子返回非 2xx 或 `success` 不为 `true` 时：流水线失败，便于发现钩子被删/限流。
 - 迁移是幂等重放，重复执行安全；**破坏性变更**（`DROP`、`RENAME`、类型变更）仍建议先在本地或控制台手动执行迁移并确认，再推送（流水线里执行时一旦失败就不会部署，但已经执行的语句不会回滚）。
@@ -484,8 +489,12 @@ curl https://your-domain.com/api/health
 # 公开接口
 curl https://your-domain.com/api/posts
 
+# 订阅源与站点地图
+curl -I https://your-domain.com/feed.xml
+curl -I https://your-domain.com/sitemap.xml
+
 # 深链（应返回 HTML，而不是 JSON 404）
-curl -H "Sec-Fetch-Mode: navigate" https://your-domain.com/post/any-slug
+curl -H "Sec-Fetch-Mode: navigate" https://your-domain.com/posts/any-slug
 
 # API 404 语义（应为 JSON）
 curl https://your-domain.com/api/unknown
@@ -664,6 +673,10 @@ wrangler deploy --config backend/wrangler.toml --dry-run
 - [ ] 已创建 Deploy Hook（branch `main`），URL 已存入 GitHub Secret
 - [ ] 不设置 `VITE_API_URL`
 
+### 数据库
+
+- [ ] 生产 D1 已应用 v1.5 的 `post_schedules` 表（`npm run migrate -- blog-db --remote` 幂等重放）
+
 ### GitHub Actions
 
 - [ ] `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`、`WORKERS_DEPLOY_HOOK_URL` 三个 Secret 已配置
@@ -678,8 +691,9 @@ wrangler deploy --config backend/wrangler.toml --dry-run
 ### 验证
 
 - [ ] `/api/health` 返回 JSON
-- [ ] 首页与文章深链可打开
+- [ ] 首页与 `/posts/:slug` 深链可打开
+- [ ] `/feed.xml`、`/feed.json`、`/sitemap.xml` 可访问（`feature_rss` 关闭时 Feed 为 404）
 - [ ] GitHub 登录回调正常
 - [ ] 图片上传正常
 - [ ] `/api/unknown` 返回 JSON 404
-- [ ] Cron 正常触发
+- [ ] Cron 正常触发（日志含 scheduled publish / digest 结果）

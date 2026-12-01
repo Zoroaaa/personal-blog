@@ -1,409 +1,213 @@
-# 快速开始指南
+# 快速开始
 
-本文档将帮助您在 10 分钟内完成 Personal Blog 博客系统的本地开发和部署配置。
+从克隆到本地跑起来的最短路径。生产部署见 [DEPLOYMENT.md](./DEPLOYMENT.md)。
 
-**版本**: v1.4.0  
-**更新日期**: 2026-02-17
-
----
-
-## 目录
-
-- [环境要求](#环境要求)
-- [安装步骤](#安装步骤)
-- [配置说明](#配置说明)
-- [开发服务器](#开发服务器)
-- [功能验证](#功能验证)
-- [常见问题](#常见问题)
+**版本**: v1.5.0
+**更新日期**: 2026-12-01
 
 ---
 
 ## 环境要求
 
-### 必需软件
+| 软件 | 要求 |
+|------|------|
+| Node.js | 20+ |
+| npm | 9+（项目是 npm workspaces，统一在仓库根安装） |
+| Cloudflare 账号 | 本地开发只需 `wrangler login` |
+| Git | 任意较新版本 |
 
-| 软件 | 最低版本 | 推荐版本 | 说明 |
-|------|---------|---------|------|
-| Node.js | 18.x | 20.x+ | JavaScript 运行时 |
-| pnpm | 8.x | 9.x+ | 包管理器（推荐） |
-| npm | 9.x | 10.x+ | 包管理器（备选） |
-| Git | 2.x | 最新版 | 版本控制 |
+第三方服务（均可选）：
 
-### Cloudflare 账号要求
-
-您需要一个 Cloudflare 账号，并开通以下服务：
-
-- **Cloudflare Workers** - 后端运行环境
-- **Cloudflare D1** - SQLite 数据库
-- **Cloudflare KV** - 键值存储（可选，用于缓存）
-- **Cloudflare R2** - 对象存储（图片上传）
-- **Workers Static Assets** - 前端静态资源托管（与 API 同域，同一个 Worker）
-
-> 💡 所有服务都有免费额度，足够个人博客使用。
-
-### 第三方服务（可选）
-
-| 服务 | 用途 | 是否必需 |
-|------|------|---------|
-| Resend | 邮件发送（验证码、通知） | 推荐 |
-| GitHub OAuth | GitHub 登录 | 可选 |
-| 自定义域名 | 生产环境部署 | 推荐 |
+- Resend：邮箱验证码、通知邮件、每日/每周汇总
+- GitHub OAuth：GitHub 登录
 
 ---
 
-## 安装步骤
-
-### 1. 克隆项目
+## 1. 安装依赖
 
 ```bash
-git clone https://github.com/yourusername/personal-blog.git
+git clone https://github.com/Zoroaaa/personal-blog.git
 cd personal-blog
+npm ci
 ```
 
-### 2. 安装依赖
-
-```bash
-# 安装后端依赖
-cd backend
-pnpm install
-
-# 安装前端依赖
-cd ../frontend
-pnpm install
-```
-
-### 3. 安装 Wrangler CLI
-
-```bash
-npm install -g wrangler
-```
-
-### 4. 登录 Cloudflare
-
-```bash
-wrangler login
-```
-
-这会打开浏览器进行授权，完成后即可在本地操作 Cloudflare 资源。
+> 不要在 `frontend/` 或 `backend/` 单独安装依赖：唯一锁文件是仓库根的 `package-lock.json`，子目录安装会破坏 workspaces hoist。
 
 ---
 
-## 配置说明
-
-### 后端配置
-
-#### 1. 创建配置文件
+## 2. 登录 Wrangler
 
 ```bash
-cd backend
-cp .env.example .env
-```
-
-#### 2. 编辑 `.env` 文件
-
-```env
-# JWT 密钥（必需，请使用随机字符串）
-JWT_SECRET=your-super-secret-jwt-key-at-least-32-chars
-
-# Resend API Key（用于邮件发送）
-RESEND_API_KEY=re_xxxxxxxxxxxx
-
-# GitHub OAuth（可选）
-GITHUB_CLIENT_ID=your-github-client-id
-GITHUB_CLIENT_SECRET=your-github-client-secret
-
-# 前端地址（CORS配置）
-FRONTEND_URL=http://localhost:5173
-```
-
-#### 3. 配置 `backend/wrangler.toml`
-
-本地开发使用 `backend/wrangler.toml`。根目录的 `wrangler.toml` 仅供 Cloudflare 按钮部署新站点。
-
-```bash
-# 直接查看/编辑真实配置
-code backend/wrangler.toml
-```
-
-确认 `name = "blog"`（不要改）以及 D1 / KV / R2 的绑定 ID 已就位；本地开发的环境变量写在 `backend/.dev.vars`，不要改 `[vars]`。
-
-### 数据库初始化
-
-#### 1. 创建 D1 数据库
-
-```bash
-wrangler d1 create personal-blog-dev
-```
-
-执行后会返回数据库 ID，将其填入 `backend/wrangler.toml` 的 `database_id` 字段。
-
-#### 2. 执行数据库迁移
-
-按顺序执行以下迁移脚本：
-
-```bash
-# 基础表结构
-wrangler d1 execute personal-blog-dev --file=../database/schema-v1.1-base.sql
-
-# 通知和私信系统
-wrangler d1 execute personal-blog-dev --file=../database/schema-v1.3-notification-messaging.sql
-
-# Refresh Token 支持
-wrangler d1 execute personal-blog-dev --file=../database/schema-v1.4-refresh-tokens.sql
-```
-
-#### 3. 验证数据库
-
-```bash
-wrangler d1 execute personal-blog-dev --command="SELECT name FROM sqlite_master WHERE type='table'"
-```
-
-应返回以下表：
-- users（用户表）
-- posts（文章表）
-- columns（专栏表）
-- categories（分类表）
-- tags（标签表）
-- comments（评论表）
-- post_likes（点赞表）
-- post_favorites（收藏表）
-- reading_history（阅读历史表）
-- notifications（通知表）
-- messages（私信表）
-- message_threads（私信会话表）
-- notification_settings（通知设置表）
-- message_settings（私信设置表）
-- system_notifications（系统通知表）
-- config（系统配置表）
-
-### R2 存储桶配置
-
-#### 1. 创建 R2 存储桶
-
-```bash
-wrangler r2 bucket create personal-blog-images-dev
-```
-
-#### 2. 配置 CORS（可选）
-
-如需在浏览器中直接访问图片，配置 R2 的 CORS 规则：
-
-```json
-[
-  {
-    "AllowedOrigins": ["http://localhost:5173"],
-    "AllowedMethods": ["GET", "PUT", "POST", "DELETE"],
-    "AllowedHeaders": ["*"],
-    "MaxAgeSeconds": 3600
-  }
-]
-```
-
-### KV 命名空间配置（可选）
-
-```bash
-wrangler kv:namespace create CACHE
-```
-
-将返回的 ID 填入 `wrangler.toml`。
-
-### 前端配置
-
-#### 1. 创建配置文件
-
-```bash
-cd frontend
-cp .env.example .env
-```
-
-#### 2. 编辑 `.env` 文件
-
-```env
-# API 使用相对路径 /api，开发环境由 vite.config.ts 代理到 http://localhost:8787
-# 不需要配置 VITE_API_URL
-
-# 是否开启调试模式
-VITE_DEBUG=true
+npx wrangler login
 ```
 
 ---
 
-## 开发服务器
+## 3. 创建 Cloudflare 资源
 
-### 启动后端
-
-```bash
-cd backend
-pnpm dev
-```
-
-后端服务将在 `http://localhost:8787` 启动。
-
-### 启动前端
-
-打开新终端：
+首次部署或需要使用远程资源时：
 
 ```bash
-cd frontend
-pnpm dev
+npx wrangler d1 create blog-db
+npx wrangler kv namespace create CACHE
+npx wrangler r2 bucket create blog-storage
 ```
 
-前端服务将在 `http://localhost:5173` 启动。
-
-### 验证服务
-
-1. 访问 `http://localhost:5173`
-2. 点击右上角「登录」
-3. 点击「注册」创建账号（注册出来的都是普通用户，**不会**自动成为管理员）
-4. 本地没有邮件服务，用 SQL 把该账号设为管理员，然后重新登录：
-
-   ```
-   cd backend
-   wrangler d1 execute personal-blog-dev --command="UPDATE users SET role='admin' WHERE email='you@example.com'"
-   ```
-
-5. 访问 `/admin` 进入管理后台
-
-> 生产环境不用改库：**注册前**配置 Secret `ADMIN_EMAIL`，该邮箱验证后注册即为管理员；账号已注册再配置无效。详见 [部署指南](DEPLOYMENT.md#管理员账号)。
+把返回的 `database_id` / KV `id` 填入 [backend/wrangler.toml](../backend/wrangler.toml)。本地 `wrangler dev` 默认使用本地模拟的 D1/KV/R2，不填远程 ID 也能开发。
 
 ---
 
-## 功能验证
+## 4. 配置本地密钥
 
-### v1.4.0 新功能验证清单
+[backend/.env.example](../backend/.env.example) 是变量清单模板。实际值写入 `backend/.dev.vars`（已被 `.gitignore` 忽略）：
 
-#### 热门文章排行
+```ini
+JWT_SECRET=至少32位随机串
 
-1. 访问首页
-2. 查看右侧边栏「热门文章排行」模块
-3. 确认显示浏览量最高的文章列表
+# 以下均可选
+POST_PASSWORD_SECRET=
+GITHUB_CLIENT_ID=
+GITHUB_CLIENT_SECRET=
+RESEND_API_KEY=
+ADMIN_EMAIL=you@example.com
+```
 
-#### 文章置顶
+生成 JWT 密钥：
 
-1. 以管理员身份登录
-2. 进入管理后台 → 文章管理
-3. 编辑任意文章，勾选「置顶」选项
-4. 保存后返回首页，确认置顶文章显示在列表顶部
+```bash
+openssl rand -base64 32
+```
 
-#### 上下篇导航
+前端通常不需要环境变量：`vite.config.ts` 已把 `/api` 代理到 `http://localhost:8787`。仅在指向独立后端域名时才设置 `VITE_API_URL`。
 
-1. 点击任意文章进入详情页
-2. 滚动到文章底部
-3. 确认显示「上一篇」「下一篇」导航链接
+---
 
-#### 推荐文章
+## 5. 初始化数据库
 
-1. 在文章详情页底部
-2. 确认显示「相关推荐」文章列表
+```bash
+npm run migrate -- blog-db
+```
 
-#### 阅读历史页面
+脚本按顺序幂等重放 `database/` 下的 schema（v1.1 → v1.3 → v1.4 → v1.5），可重复执行。验证：
 
-1. 阅读几篇文章
-2. 点击导航栏「阅读历史」
-3. 确认显示已阅读文章列表
+```bash
+npx wrangler d1 execute blog-db --config backend/wrangler.toml \
+  --command="SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+```
 
-#### 账号设置页面
+---
 
-1. 点击用户头像 → 「账号设置」
-2. 确认可以修改密码、邮箱等账号信息
+## 6. 启动开发服务器
 
-#### 个人中心
+```bash
+npm run dev:backend   # Worker API → http://localhost:8787
+npm run dev           # 前端 Vite → http://localhost:5173
+```
 
-1. 点击用户头像 → 「个人中心」
-2. 确认显示评论、点赞、收藏等标签页
-3. 确认不再有子页面导航
+打开 `http://localhost:5173`，`/api/*` 会自动代理到 8787。
 
-#### 主题设置
+---
 
-1. 点击右上角主题切换按钮
-2. 确认可以切换亮色/暗色模式
-3. 确认可以调整主色调
-4. 确认可以调整字体大小
-5. 刷新页面后设置应保持
+## 7. 设置管理员
 
-### 基础功能验证
+项目**不预置默认管理员**，也不会把第一个注册用户设为管理员。
 
-- [ ] 用户注册/登录
-- [ ] 文章创建/编辑/删除
-- [ ] Markdown 渲染
-- [ ] 代码高亮
-- [ ] 图片上传
-- [ ] 评论发布
-- [ ] 文章点赞/收藏
-- [ ] 分类/标签筛选
-- [ ] 全文搜索
-- [ ] 通知中心
-- [ ] 私信功能
+- **生产**：在注册**之前**配置 Secret `ADMIN_EMAIL`（逗号分隔、不区分大小写）。该邮箱验证通过后注册即为 `admin`。需要 `RESEND_API_KEY` 才能完成邮箱验证。
+- **本地**（无邮件服务）：注册普通账号后改库提权，然后**退出并重新登录**：
+
+```bash
+npx wrangler d1 execute blog-db --config backend/wrangler.toml \
+  --command="UPDATE users SET role='admin' WHERE email='you@example.com'"
+```
+
+访问 `/admin` 验证。
+
+---
+
+## 8. 常用开发命令
+
+```bash
+npm run typecheck --workspace=backend
+npm run typecheck --workspace=frontend
+npm run test --workspace=backend
+npm run test --workspace=frontend
+npm test                      # 双端 typecheck + 主题检查 + 双端 vitest
+npm run build                 # 前端构建 → frontend/dist
+cd frontend && bash check-theme.sh
+```
+
+单文件测试（在对应 workspace 目录下）：
+
+```bash
+npx vitest run src/utils/__tests__/validation.test.ts
+```
+
+---
+
+## 9. 功能验证清单
+
+- [ ] 首页文章列表、分类/专栏/标签筛选
+- [ ] 文章详情：目录、上下篇、相关推荐、阅读进度
+- [ ] Markdown 与代码高亮（无代码块时不加载高亮器）
+- [ ] 注册/登录、GitHub 登录（如配置）
+- [ ] 点赞、收藏、阅读历史（单条删除 / 一键清空）
+- [ ] 评论（嵌套 5 层）、@提及
+- [ ] 通知中心、免打扰、私信
+- [ ] 管理后台：文章 CRUD、定时发布、评论审核、用户管理、配置、数据导出
+- [ ] 主题：亮/暗、跟随系统、主色、字号
+- [ ] `/feed.xml`、`/feed.json`、`/sitemap.xml`
+- [ ] 密码保护文章：`POST /api/posts/:id/verify-password` 解锁
 
 ---
 
 ## 常见问题
 
-### Q: 数据库迁移失败？
+### 数据库迁移失败
 
-**A**: 确保按顺序执行迁移脚本，且数据库 ID 正确配置在 `wrangler.toml` 中。
+- 确认在仓库根执行，脚本默认读取 `backend/wrangler.toml`；
+- 确认 `database/` 下四个 schema 文件都在，且 `scripts/migrate.sh` 的执行列表未被改动；
+- 本地库名与命令参数一致（示例为 `blog-db`）。
 
-```bash
-# 检查数据库列表
-wrangler d1 list
-
-# 查看数据库详情
-wrangler d1 info personal-blog-dev
-```
-
-### Q: 图片上传失败？
-
-**A**: 检查 R2 存储桶是否正确创建：
+### 图片上传失败
 
 ```bash
-wrangler r2 bucket list
+npx wrangler r2 bucket list
 ```
 
-确认 `wrangler.toml` 中的 bucket_name 正确。
+确认 `backend/wrangler.toml` 的 `bucket_name` 与实际桶一致；本地开发确认 R2 绑定已加载。
 
-### Q: 邮件发送失败？
+### 邮件发送失败
 
-**A**: 
-1. 确认 Resend API Key 正确配置
-2. 检查 Resend 账号是否已验证域名
-3. 开发环境可使用 Resend 的测试邮箱
+1. 确认 `RESEND_API_KEY` 已配置；
+2. 生产环境 Resend 需验证发件域名；
+3. 确认 `FRONTEND_URL` 正确（邮件链接由它拼接）。
 
-### Q: GitHub OAuth 登录失败？
+### GitHub 登录失败
 
-**A**: 
-1. 确认 GitHub OAuth 应用配置正确
-2. 回调地址应设置为：`http://localhost:5173/auth/callback`
-3. 检查 Client ID 和 Client Secret 是否正确
+- OAuth App 的 **Authorization callback URL** 指向博客前端的 `/login`（不是 `/api/auth/github/callback`）；
+- 检查 `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`；
+- 回调流程为前端先取 `/api/auth/github/state`，再用 `code + state` POST `/api/auth/github`。
 
-### Q: 前端无法连接后端？
+### 前端请求 404 / 跨域
 
-**A**: 
-1. 确认后端服务已启动（`npm run dev:backend`，端口 8787）
-2. 确认 `frontend/vite.config.ts` 中 `/api` 代理指向 `http://localhost:8787`
-3. 生产环境同域部署，不应设置 `VITE_API_URL`
+- 本地确认 `npm run dev:backend` 已启动，Vite 代理指向 8787；
+- 生产同域部署，**不要**设置 `VITE_API_URL`；
+- 深链刷新返回 JSON 404 时，检查 `backend/wrangler.toml` 的 `not_found_handling` 与 `compatibility_flags`。
 
-### Q: 主题设置不生效？
+### 主题设置不生效
 
-**A**: 
-1. 清除浏览器缓存
-2. 检查 localStorage 中是否有 theme 相关数据
-3. 确认 themeStore 正确初始化
+清除站点 localStorage 后重试；改 UI 颜色后运行 `bash check-theme.sh`，硬编码色会被拦截。
 
-### Q: 置顶文章不显示？
+### 定时发布没有生效
 
-**A**: 
-1. 确认已执行 `migration-v1.9-post-pinning.sql` 迁移
-2. 检查 posts 表是否有 `is_pinned` 字段
-3. 确认文章的 `is_pinned` 值为 1
+- 只有 `draft` 文章能设置定时，且 `publishAt` 至少晚于当前时间 1 分钟；
+- Cron 每 15 分钟检查一次，本地 `wrangler dev` 不会自动触发 Cron，可在管理后台手动发布验证；
+- 生产用 `npx wrangler tail --config backend/wrangler.toml` 观察 scheduled 日志。
 
 ---
 
 ## 下一步
 
-- 📖 阅读 [API 文档](./API.md) 了解接口详情
-- 🚀 阅读 [部署指南](./DEPLOYMENT.md) 部署到生产环境
-- 🏗️ 阅读 [架构文档](./ARCHITECTURE.md) 了解系统设计
-
----
-
-**版本**: v1.4.0 | **更新日期**: 2026-02-17
+- [API 文档](./API.md)
+- [架构说明](./ARCHITECTURE.md)
+- [部署指南](./DEPLOYMENT.md)
