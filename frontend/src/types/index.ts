@@ -19,6 +19,8 @@ export interface ApiResponse<T = any> {
   data?: T;
   error?: string;
   message?: string;
+  /** 后端 stable error code（如 TOKEN_EXPIRED / RATE_LIMIT_EXCEEDED），用于前端文案映射 */
+  code?: string;
   timestamp?: string;
 }
 

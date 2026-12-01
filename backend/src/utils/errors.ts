@@ -80,6 +80,37 @@ export class ServiceUnavailableError extends AppError {
   }
 }
 
+/**
+ * 把 service 层 `{ success: false, message, statusCode }` 的结果转成 AppError。
+ *
+ * 为什么需要：service 仍以结果对象报告失败，路由层若继续手写
+ * `c.json(errorResponse(...), 500)`，要么把业务错（404/403/400）统一压成 500，
+ * 要么每个路由复制一遍状态码映射，最终绕过 index.ts 的 onError 统一出口。
+ * 路由层只抛这个函数产出的错误，用户文案与 code 由 onError 决定。
+ */
+export function appErrorFromResult(message: string, statusCode?: number, code?: string): AppError {
+  switch (statusCode) {
+    case 400:
+      return new ValidationError(message);
+    case 401:
+      return new UnauthorizedError(message);
+    case 403:
+      return new ForbiddenError(message);
+    case 404:
+      return new NotFoundError(message);
+    case 409:
+      return new ConflictError(message);
+    case 429:
+      return new RateLimitError(message);
+    case 500:
+      return new InternalError(message);
+    case 503:
+      return new ServiceUnavailableError(message);
+    default:
+      return new AppError(message, statusCode ?? 400, code ?? 'BAD_REQUEST');
+  }
+}
+
 export function isError(error: unknown): error is Error {
   return error instanceof Error;
 }

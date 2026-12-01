@@ -155,7 +155,7 @@ function AppRoutes() {
  * @returns 应用主组件
  */
 function App() {
-  const { config } = useSiteConfig();
+  const { config, error: configError, refreshConfig } = useSiteConfig();
   const [currentFavicon, setCurrentFavicon] = useState<string>('');
 
   /**
@@ -202,6 +202,22 @@ function App() {
       <ToastProvider>
         <BrowserRouter>
           <div className="min-h-screen flex flex-col">
+            {/* 配置加载失败提示：无缓存时会回落默认配置，必须让管理员看到而不是静默降级 */}
+            {configError && (
+              <div
+                role="alert"
+                className="bg-destructive/10 border-b border-destructive/20 px-4 py-2 text-center text-sm text-destructive"
+              >
+                <span>{configError}</span>
+                <button
+                  type="button"
+                  onClick={refreshConfig}
+                  className="ml-3 underline hover:no-underline"
+                >
+                  重试
+                </button>
+              </div>
+            )}
             <Header />
             <main className="flex-1">
               <AppRoutes />

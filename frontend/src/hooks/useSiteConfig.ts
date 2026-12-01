@@ -19,6 +19,7 @@
 
 import { useState, useEffect } from 'react';
 import { api } from '../utils/api';
+import { getUserErrorMessage } from '../utils/errorMessages';
 import { useThemeStore } from '../stores/themeStore';
 import { useAuthStore } from '../stores/authStore';
 
@@ -368,11 +369,12 @@ export function useSiteConfig() {
             lastFetch: Date.now()
           });
         } else {
-          // 使用默认配置
+          // 无缓存且请求失败：仍然渲染默认配置保证可用，但必须把失败暴露给 App 顶部提示条，
+          // 否则站点名/主色会静默变成默认值，管理员以为「配置丢了」。
           setState({
             config: DEFAULT_CONFIG,
             loading: false,
-            error: error instanceof Error ? error.message : 'Unknown error',
+            error: getUserErrorMessage(error, '站点配置加载失败，当前显示默认设置'),
             lastFetch: null
           });
         }

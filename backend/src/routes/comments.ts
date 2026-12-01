@@ -7,7 +7,10 @@
  * - 删除评论
  * - 点赞评论
  *
- * @version 2.1.0
+ * 错误处理约定：路由层不手写错误响应，业务失败统一抛 AppError（由 index.ts 的
+ * onError 映射状态码与 code），避免 404/403 被压成 500、也避免英文 message 直接进 UI。
+ *
+ * @version 2.2.0
  * @author 博客系统
  * @created 2024-01-01
  * @refactored 2026-02-16
@@ -15,7 +18,8 @@
 
 import { Hono } from 'hono';
 import { Env, Variables } from '../types';
-import { successResponse, errorResponse, getStatus } from '../utils/response';
+import { successResponse } from '../utils/response';
+import { appErrorFromResult } from '../utils/errors';
 import { requireAuth, optionalAuth } from '../middleware/auth';
 import { createLogger } from '../middleware/requestLogger';
 import { safeParseInt, pathParam } from '../utils/validation';
@@ -41,7 +45,7 @@ commentRoutes.get('/', optionalAuth, async (c) => {
     }, currentUser);
 
     if (!result.success) {
-      return c.json(errorResponse(result.message || 'Error'), getStatus(result.statusCode, 400));
+      throw appErrorFromResult(result.message || '获取评论失败', result.statusCode);
     }
 
     logger.info('Comments fetched successfully', {
@@ -56,7 +60,7 @@ commentRoutes.get('/', optionalAuth, async (c) => {
     }));
   } catch (error) {
     logger.error('Get comments error', error);
-    return c.json(errorResponse('Failed to fetch comments', 'An error occurred while fetching comments'), 500);
+    throw error;
   }
 });
 
@@ -89,7 +93,7 @@ commentRoutes.post('/', requireAuth, rateLimit({
     );
 
     if (!result.success) {
-      return c.json(errorResponse(result.message || 'Error'), getStatus(result.statusCode, 400));
+      throw appErrorFromResult(result.message || '发表评论失败', result.statusCode);
     }
 
     logger.info('Comment created successfully', {
@@ -101,10 +105,10 @@ commentRoutes.post('/', requireAuth, rateLimit({
 
     return c.json(successResponse({
       id: result.comment?.id
-    }, result.message || 'Comment created successfully'), 201);
+    }, result.message || '评论已提交'), 201);
   } catch (error) {
     logger.error('Create comment error', error);
-    return c.json(errorResponse('Failed to create comment', 'An error occurred while creating the comment'), 500);
+    throw error;
   }
 });
 
@@ -122,7 +126,7 @@ commentRoutes.delete('/:id', requireAuth, rateLimit({
     const result = await CommentService.deleteComment(c.env.DB, user.userId, user.role, id);
 
     if (!result.success) {
-      return c.json(errorResponse(result.message || 'Error'), getStatus(result.statusCode, 400));
+      throw appErrorFromResult(result.message || '删除评论失败', result.statusCode);
     }
 
     logger.info('Comment deleted successfully', {
@@ -131,10 +135,10 @@ commentRoutes.delete('/:id', requireAuth, rateLimit({
       userId: user.userId
     });
 
-    return c.json(successResponse({ deleted: true }, result.message || 'Comment deleted successfully'));
+    return c.json(successResponse({ deleted: true }, result.message || '评论已删除'));
   } catch (error) {
     logger.error('Delete comment error', error);
-    return c.json(errorResponse('Failed to delete comment', 'An error occurred while deleting the comment'), 500);
+    throw error;
   }
 });
 
@@ -159,7 +163,7 @@ commentRoutes.post('/:id/like', requireAuth, rateLimit({
     );
 
     if (!result.success) {
-      return c.json(errorResponse(result.message || 'Error'), getStatus(result.statusCode, 400));
+      throw appErrorFromResult(result.message || '操作失败', result.statusCode);
     }
 
     logger.info('Comment like toggled', {
@@ -171,6 +175,6 @@ commentRoutes.post('/:id/like', requireAuth, rateLimit({
     return c.json(successResponse({ liked: result.comment?.liked }));
   } catch (error) {
     logger.error('Like comment error', error);
-    return c.json(errorResponse('Failed to like comment', 'An error occurred while processing your request'), 500);
+    throw error;
   }
 });
