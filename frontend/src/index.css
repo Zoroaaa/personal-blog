@@ -17,7 +17,10 @@
     
     /* 默认主色调 */
     --primary-color: #3B82F6;
-    --primary-rgb: 59, 130, 246;
+    /* 通道值必须与 tailwind 的 `rgb(var(--primary-rgb) / <alpha>)` 同格式（空格分隔）。
+       写成 `59, 130, 246` 会让所有带透明度修饰的类（hover:bg-primary/90 等）
+       在计算期变为非法值，回退成 transparent——按钮一 hover 就“白掉”。 */
+    --primary-rgb: 59 130 246;
     
     /* 主色调色板 (会被JS动态更新) */
     --primary-50: #eff6ff;
@@ -110,7 +113,7 @@
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background: rgba(var(--primary-rgb), 0.8);
+    background: rgb(var(--primary-rgb) / 0.8);
   }
 
   /* 自定义滚动条 - 暗色模式 */
@@ -123,7 +126,7 @@
   }
 
   .dark ::-webkit-scrollbar-thumb:hover {
-    background: rgba(var(--primary-rgb), 0.8);
+    background: rgb(var(--primary-rgb) / 0.8);
   }
 }
 
@@ -165,7 +168,7 @@
 
   .card:hover {
     @apply shadow-md;
-    border-color: rgba(var(--primary-rgb), 0.3);
+    border-color: rgb(var(--primary-rgb) / 0.3);
   }
 
   /* 输入框样式 */
@@ -178,7 +181,7 @@
 
   .input:focus {
     border-color: var(--primary-color);
-    box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.1);
+    box-shadow: 0 0 0 3px rgb(var(--primary-rgb) / 0.1);
   }
 
   /* 标签样式 */
@@ -188,12 +191,12 @@
   }
 
   .badge-primary {
-    background: rgba(var(--primary-rgb), 0.1);
+    background: rgb(var(--primary-rgb) / 0.1);
     color: var(--primary-color);
   }
 
   .badge-primary:hover {
-    background: rgba(var(--primary-rgb), 0.2);
+    background: rgb(var(--primary-rgb) / 0.2);
   }
 
   /* 链接样式 */
@@ -217,34 +220,10 @@
     transition-duration: 300ms;
   }
 
-  /* 主色调相关工具类 */
-  .text-primary {
-    color: var(--primary-color);
-  }
-
-  .bg-primary {
-    background-color: var(--primary-color);
-  }
-
-  .border-primary {
-    border-color: var(--primary-color);
-  }
-
-  .bg-primary\/10 {
-    background-color: rgba(var(--primary-rgb), 0.1);
-  }
-
-  .bg-primary\/20 {
-    background-color: rgba(var(--primary-rgb), 0.2);
-  }
-
-  .hover\:bg-primary:hover {
-    background-color: var(--primary-color);
-  }
-
-  .hover\:text-primary:hover {
-    color: var(--primary-color);
-  }
+  /* 主色调相关工具类
+     注意：不要在这里重复定义 .text-primary/.bg-primary 等 Tailwind 已生成的类。
+     这些类由 tailwind.config.js 的 primary token 统一生成，重复定义会绕过
+     alpha 机制（.bg-primary/90 等无法覆盖），曾导致按钮 hover 背景失效。 */
 
   /* 渐变效果 */
   .gradient-primary {
@@ -259,11 +238,11 @@
 
   /* 阴影效果 */
   .shadow-primary {
-    box-shadow: 0 4px 14px 0 rgba(var(--primary-rgb), 0.25);
+    box-shadow: 0 4px 14px 0 rgb(var(--primary-rgb) / 0.25);
   }
 
   .shadow-primary-lg {
-    box-shadow: 0 10px 40px 0 rgba(var(--primary-rgb), 0.35);
+    box-shadow: 0 10px 40px 0 rgb(var(--primary-rgb) / 0.35);
   }
 
   /* 文本截断 */
@@ -426,13 +405,13 @@
 
 @keyframes pulse-ring {
   0% {
-    box-shadow: 0 0 0 0 rgba(var(--primary-rgb), 0.7);
+    box-shadow: 0 0 0 0 rgb(var(--primary-rgb) / 0.7);
   }
   70% {
-    box-shadow: 0 0 0 10px rgba(var(--primary-rgb), 0);
+    box-shadow: 0 0 0 10px rgb(var(--primary-rgb) / 0);
   }
   100% {
-    box-shadow: 0 0 0 0 rgba(var(--primary-rgb), 0);
+    box-shadow: 0 0 0 0 rgb(var(--primary-rgb) / 0);
   }
 }
 

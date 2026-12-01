@@ -110,8 +110,8 @@ export default {
         },
       },
       boxShadow: {
-        'primary': '0 4px 14px 0 rgba(var(--primary-rgb), 0.25)',
-        'primary-lg': '0 10px 40px 0 rgba(var(--primary-rgb), 0.35)',
+        'primary': '0 4px 14px 0 rgb(var(--primary-rgb) / 0.25)',
+        'primary-lg': '0 10px 40px 0 rgb(var(--primary-rgb) / 0.35)',
       },
       backgroundImage: {
         'gradient-radial': 'radial-gradient(var(--tw-gradient-stops))',

@@ -20,7 +20,7 @@
   --md-link: var(--primary-color);
   --md-blockquote-border: var(--primary-color);
   --md-hr: rgb(var(--color-border));
-  --md-mark-bg: rgba(var(--primary-rgb), 0.15);
+  --md-mark-bg: rgb(var(--primary-rgb) / 0.15);
   --md-kbd-bg: rgb(var(--color-muted));
   --md-kbd-text: rgb(var(--color-foreground));
   --md-kbd-border: rgb(var(--color-border));
@@ -130,7 +130,7 @@
   padding: 0.5em 1em;
   color: var(--md-text-muted);
   border-left: 0.25em solid var(--md-blockquote-border);
-  background-color: rgba(var(--primary-rgb), 0.05);
+  background-color: rgb(var(--primary-rgb) / 0.05);
   border-radius: 0 0.25rem 0.25rem 0;
 }
 

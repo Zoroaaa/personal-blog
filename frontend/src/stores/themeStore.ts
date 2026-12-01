@@ -116,10 +116,13 @@ function applyThemeToDOM(mode: ThemeMode, config: ThemeConfig & { fontFamily?: s
   root.classList.add(mode);
 
   // 2. 应用主色调到CSS变量
+  // --primary-rgb 必须是空格分隔通道（59 130 246），与 tailwind 的
+  // `rgb(var(--primary-rgb) / <alpha-value>)` 对齐；写成逗号会让
+  // hover:bg-primary/90 等透明度变体在计算期非法、回退成透明（按钮“白掉”）。
   const rgb = hexToRgb(config.primaryColor);
   if (rgb) {
     root.style.setProperty('--primary-color', config.primaryColor);
-    root.style.setProperty('--primary-rgb', `${rgb.r}, ${rgb.g}, ${rgb.b}`);
+    root.style.setProperty('--primary-rgb', `${rgb.r} ${rgb.g} ${rgb.b}`);
 
     // 生成并应用色调色板
     const shades = generateColorShades(config.primaryColor);
@@ -127,7 +130,7 @@ function applyThemeToDOM(mode: ThemeMode, config: ThemeConfig & { fontFamily?: s
       const shadeRgb = hexToRgb(color);
       if (shadeRgb) {
         root.style.setProperty(`--primary-${shade}`, color);
-        root.style.setProperty(`--primary-${shade}-rgb`, `${shadeRgb.r}, ${shadeRgb.g}, ${shadeRgb.b}`);
+        root.style.setProperty(`--primary-${shade}-rgb`, `${shadeRgb.r} ${shadeRgb.g} ${shadeRgb.b}`);
       }
     });
   }
