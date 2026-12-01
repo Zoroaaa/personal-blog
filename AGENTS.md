@@ -19,8 +19,9 @@ npm run dev                              # 前端 vite :5173，/api 代理到 :8
 npm run dev:backend                      # 后端 wrangler dev :8787
 npm run typecheck --workspace=backend    # 后端 tsc --noEmit
 npm run typecheck --workspace=frontend   # 前端 tsc --noEmit
-npm test                                 # 前后端 typecheck + vitest（backend 单测门禁）
-npm run test --workspace=backend         # 仅 vitest；单文件：npx vitest run <路径>（在 backend/ 下）
+npm test                                 # 双端 typecheck + 主题检查 + 双端 vitest
+npm run test --workspace=backend         # 仅后端 vitest；单文件：npx vitest run <路径>（在 backend/ 下）
+npm run test --workspace=frontend        # 仅前端 vitest（jsdom；单文件同上，在 frontend/ 下）
 npm run build                            # 前端 vite build → frontend/dist
 npm run format:check --workspace=backend # prettier 校验（仅后端配了 prettier）
 npm run migrate -- blog-db               # 本地 D1 幂等迁移（scripts/migrate.sh，可重复执行）
@@ -161,9 +162,11 @@ Worker 直接上传 `frontend/dist`。手动部署必须走 `npm run deploy:manu
 | `database/**` / `scripts/migrate.sh` | `npm run migrate -- blog-db` 本地跑两遍 |
 | 发布链路相关 | 只检查文件内容，不执行部署（见第 9 节） |
 
-- 测试用 **vitest**（backend，Node 环境，Workers API 以 mock 代替），放 `backend/src/**/__tests__/*.test.ts`，显式 `import { describe, it, expect } from 'vitest'`（不依赖 globals）。不引入第二套测试框架。
-- 当前覆盖 utils 纯逻辑（errors/response/softDeleteHelper/validation/jwt）；**service/路由层无覆盖**，「测试绿」≠ 全链路验证，接口联调仍要手动 smoke。
-- CI（deploy.yml）门禁：双端 typecheck + vitest → 远程迁移 → 部署钩子，任一失败不部署。
+- 测试统一用 **vitest**，显式 `import { describe, it, expect } from 'vitest'`（不依赖 globals）。不引入第二套测试框架；后端 Node 环境（Workers API 以 mock 代替），前端 jsdom。
+- 后端：`backend/src/**/__tests__/*.test.ts`，含 utils 纯逻辑、`postService`/`configService` 的 SQL/缓存契约、`routes/posts` 经真实 app 的 401/404/403 与分页上限；D1/DO 用手写 stub，不起 wrangler。
+- 前端：`frontend/src/**/__tests__/*.test.{ts,tsx}`，jsdom + Testing Library，覆盖 apiRequest 401 单飞、错误文案映射、sanitizeHtml、Toast/AsyncState/markdown 组件行为。
+- 仍无 E2E 与真实 D1 覆盖，「测试绿」≠ 全链路验证，接口联调仍要手动 smoke。
+- CI（deploy.yml）门禁：双端 typecheck + **后端** vitest → 远程迁移 → 部署钩子；前端 vitest 目前只在本地 `npm test` 跑（不改 workflow）。
 - 测试/校验失败先找根因；不允许删用例、弱化断言绕过。修的是测试假设错就改测试，修的是行为错就改实现——先回答「为什么错」。
 - 没验证的（真实密钥、远程 D1、线上部署）在汇报里写明「未验证 + 原因」。
 
