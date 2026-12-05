@@ -194,8 +194,8 @@ export class AdminService {
 
     let sql = `
       SELECT u.id, u.username, u.email, u.display_name, u.avatar_url, u.bio,
-             u.role, u.status, u.email_verified, u.github_id, u.github_username,
-             u.created_at, u.updated_at, u.deleted_at
+             u.role, u.status, u.oauth_provider, u.oauth_id,
+             u.created_at, u.updated_at, u.last_login_at, u.deleted_at
       FROM users u
       WHERE 1=1
     `;
@@ -415,22 +415,50 @@ export class AdminService {
   }
 
   static async getDigestQueueFailures(db: any, limit: number = 50): Promise<AdminResult> {
-    const { results } = await db.prepare(`
-      SELECT q.id, q.user_id, q.notification_id, q.digest_type, q.scheduled_at,
-             q.retry_count, q.error_message, q.created_at,
-             u.username, u.email, n.title as notification_title
-      FROM email_digest_queue q
-      LEFT JOIN users u ON q.user_id = u.id
-      LEFT JOIN notifications n ON q.notification_id = n.id
-      WHERE q.is_sent = 0 AND COALESCE(q.retry_count, 0) > 0
-      ORDER BY q.scheduled_at DESC
-      LIMIT ?
-    `).bind(Math.min(100, Math.max(1, limit))).all();
+    const safeLimit = Math.min(100, Math.max(1, limit));
+    try {
+      const { results } = await db.prepare(`
+        SELECT q.id, q.user_id, q.notification_id, q.digest_type, q.scheduled_at,
+               q.retry_count, q.error_message, q.created_at,
+               u.username, u.email, n.title as notification_title
+        FROM email_digest_queue q
+        LEFT JOIN users u ON q.user_id = u.id
+        LEFT JOIN notifications n ON q.notification_id = n.id
+        WHERE q.is_sent = 0 AND COALESCE(q.retry_count, 0) > 0
+        ORDER BY q.scheduled_at DESC
+        LIMIT ?
+      `).bind(safeLimit).all();
 
-    return {
-      success: true,
-      data: { items: results || [] }
-    };
+      return {
+        success: true,
+        data: { items: results || [] }
+      };
+    } catch {
+      // 兼容早期线上表缺少 retry_count / error_message 或队列未初始化的场景，避免管理端报错 500
+      try {
+        const { results } = await db.prepare(`
+          SELECT q.id, q.user_id, q.notification_id, q.digest_type, q.scheduled_at,
+                 0 as retry_count, NULL as error_message, q.created_at,
+                 u.username, u.email, n.title as notification_title
+          FROM email_digest_queue q
+          LEFT JOIN users u ON q.user_id = u.id
+          LEFT JOIN notifications n ON q.notification_id = n.id
+          WHERE q.is_sent = 0
+          ORDER BY q.scheduled_at DESC
+          LIMIT ?
+        `).bind(safeLimit).all();
+
+        return {
+          success: true,
+          data: { items: results || [] }
+        };
+      } catch {
+        return {
+          success: true,
+          data: { items: [] }
+        };
+      }
+    }
   }
 
   static async retryDigestQueueItem(db: any, id: string): Promise<AdminResult> {
