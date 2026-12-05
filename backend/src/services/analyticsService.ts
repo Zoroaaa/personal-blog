@@ -102,12 +102,12 @@ export class AnalyticsService {
     ).first() as SumResult | null;
     const totalViews = totalViewsResult?.total || 0;
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const now = new Date();
+    const todayUtcStart = `${now.toISOString().slice(0, 10)} 00:00:00`;
 
     const todayViewsResult = await db.prepare(`
       SELECT COUNT(*) as count FROM view_history WHERE created_at >= ?
-    `).bind(today.toISOString()).first() as CountResult | null;
+    `).bind(todayUtcStart).first() as CountResult | null;
     const todayViews = todayViewsResult?.count || 0;
 
     const viewTrend = await this.getViewTrend(db, null, 7);
@@ -256,7 +256,7 @@ export class AnalyticsService {
     }
 
     const post = await db.prepare(
-      'SELECT id FROM posts WHERE id = ? AND deleted_at IS NULL'
+      "SELECT id FROM posts WHERE id = ? AND status = 'published' AND visibility != 'private' AND deleted_at IS NULL"
     ).bind(postId).first();
 
     if (!post) {
@@ -279,33 +279,39 @@ export class AnalyticsService {
   }
 
   private static async getViewTrend(db: any, postId: string | null, days: number): Promise<any[]> {
-    const viewTrend = [];
+    const startDate = new Date();
+    startDate.setUTCDate(startDate.getUTCDate() - (days - 1));
+    const startUtc = `${startDate.toISOString().slice(0, 10)} 00:00:00`;
 
+    const sql = postId
+      ? `SELECT date(created_at) as day, COUNT(*) as count
+         FROM view_history
+         WHERE post_id = ? AND created_at >= ?
+         GROUP BY date(created_at)`
+      : `SELECT date(created_at) as day, COUNT(*) as count
+         FROM view_history
+         WHERE created_at >= ?
+         GROUP BY date(created_at)`;
+
+    const { results } = postId
+      ? await db.prepare(sql).bind(postId, startUtc).all()
+      : await db.prepare(sql).bind(startUtc).all();
+
+    const countByDay = new Map<string, number>();
+    for (const row of (results || []) as Array<{ day: string; count: number }>) {
+      if (row.day) {
+        countByDay.set(row.day, row.count || 0);
+      }
+    }
+
+    const viewTrend = [];
     for (let i = days - 1; i >= 0; i--) {
       const date = new Date();
-      date.setDate(date.getDate() - i);
-      date.setHours(0, 0, 0, 0);
-
-      const nextDay = new Date(date);
-      nextDay.setDate(nextDay.getDate() + 1);
-
-      let dayViewsResult;
-
-      if (postId) {
-        dayViewsResult = await db.prepare(`
-          SELECT COUNT(*) as count FROM view_history 
-          WHERE post_id = ? AND created_at >= ? AND created_at < ?
-        `).bind(postId, date.toISOString(), nextDay.toISOString()).first() as { count: number } | null;
-      } else {
-        dayViewsResult = await db.prepare(`
-          SELECT COUNT(*) as count FROM view_history 
-          WHERE created_at >= ? AND created_at < ?
-        `).bind(date.toISOString(), nextDay.toISOString()).first() as { count: number } | null;
-      }
-
+      date.setUTCDate(date.getUTCDate() - i);
+      const dayKey = date.toISOString().slice(0, 10);
       viewTrend.push({
-        date: date.toISOString().split('T')[0],
-        views: dayViewsResult?.count || 0
+        date: dayKey,
+        views: countByDay.get(dayKey) || 0
       });
     }
 

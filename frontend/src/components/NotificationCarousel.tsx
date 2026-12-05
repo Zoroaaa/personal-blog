@@ -184,6 +184,14 @@ export function NotificationCarousel({ className = '' }: NotificationCarouselPro
           ${displayNotification.link ? 'cursor-pointer hover:shadow-xl' : ''}
         `}
         onClick={() => displayNotification.link && handleClick(displayNotification)}
+        role={displayNotification.link ? 'button' : undefined}
+        tabIndex={displayNotification.link ? 0 : undefined}
+        onKeyDown={(e) => {
+          if (displayNotification.link && (e.key === 'Enter' || e.key === ' ')) {
+            e.preventDefault();
+            handleClick(displayNotification);
+          }
+        }}
       >
         {/* 背景渐变装饰 */}
         <div className={`
@@ -280,6 +288,7 @@ export function NotificationCarousel({ className = '' }: NotificationCarouselPro
           {/* 上一页按钮 */}
           <button
             onClick={prev}
+            aria-label="上一条通知"
             className="
               p-2 rounded-lg
               bg-card/70 dark:bg-card/70
@@ -298,27 +307,32 @@ export function NotificationCarousel({ className = '' }: NotificationCarouselPro
           </button>
 
           {/* 指示器 */}
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-0.5">
             {notifications.map((_, index) => (
               <button
                 key={index}
                 onClick={() => goTo(index)}
-                className={`
-                  rounded-full transition-all duration-200
-                  hover:scale-125 active:scale-90
-                  ${index === currentIndex
-                    ? 'w-5 h-1.5 bg-gradient-to-r from-primary-500 to-primary-700'
-                    : 'w-1.5 h-1.5 bg-border/60 hover:bg-border dark:hover:bg-border'
-                  }
-                `}
+                className="p-2 flex items-center justify-center group/dot"
                 aria-label={`切换到第 ${index + 1} 条通知`}
-              />
+              >
+                <span
+                  className={`
+                    block rounded-full transition-all duration-200
+                    group-hover/dot:scale-125 group-active/dot:scale-90
+                    ${index === currentIndex
+                      ? 'w-5 h-1.5 bg-gradient-to-r from-primary-500 to-primary-700'
+                      : 'w-1.5 h-1.5 bg-border/60 group-hover/dot:bg-border'
+                    }
+                  `}
+                />
+              </button>
             ))}
           </div>
 
           {/* 下一页按钮 */}
           <button
             onClick={next}
+            aria-label="下一条通知"
             className="
               p-2 rounded-lg
               bg-card/70 dark:bg-card/70

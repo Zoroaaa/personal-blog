@@ -33,6 +33,8 @@ import { MarkdownEditorPane } from './post-editor/MarkdownEditorPane';
 import { PublishSettings, type PostStatus, type PostVisibility } from './post-editor/PublishSettings';
 import { SchedulePublish } from './post-editor/SchedulePublish';
 import { EditorActions } from './post-editor/EditorActions';
+import { useToast } from './Toast';
+import { useConfirm } from './common/ConfirmDialog';
 
 interface PostEditorProps {
   postId?: number;
@@ -88,6 +90,67 @@ export function EnhancedPostEditor({ postId, onSave, onCancel }: PostEditorProps
   // 状态管理
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const { showSuccess, showError } = useToast();
+  const confirm = useConfirm();
+  const [revisionsOpen, setRevisionsOpen] = useState(false);
+  const [revisions, setRevisions] = useState<Array<{
+    id: number;
+    title: string;
+    summary: string | null;
+    created_at: string;
+    editor_username?: string | null;
+    editor_display_name?: string | null;
+  }>>([]);
+  const [revisionsLoading, setRevisionsLoading] = useState(false);
+
+  const loadRevisions = async () => {
+    if (!postId) return;
+    setRevisionsOpen(true);
+    setRevisionsLoading(true);
+    try {
+      const res = await api.getPostRevisions(postId);
+      if (res.success && res.data) {
+        setRevisions(res.data.revisions || []);
+      }
+    } catch (err: any) {
+      showError(err?.message || '加载历史版本失败');
+    } finally {
+      setRevisionsLoading(false);
+    }
+  };
+
+  const handleRestoreRevision = async (revisionId: number) => {
+    if (!postId) return;
+    const confirmed = await confirm({
+      title: '恢复历史版本',
+      message: '确定恢复到此历史版本吗？当前内容会自动保存为一条新快照。',
+    });
+    if (!confirmed) return;
+    try {
+      const res = await api.restorePostRevision(postId, revisionId);
+      if (res.success && res.data) {
+        setTitle(res.data.title);
+        setContent(res.data.content);
+        if (res.data.summary !== null) setSummary(res.data.summary);
+        setRevisionsOpen(false);
+        showSuccess('已恢复到所选历史版本');
+      }
+    } catch (err: any) {
+      showError(err?.message || '恢复历史版本失败');
+    }
+  };
+
+  // 未保存更改离开页面提示（防止误关闭浏览器标签丢失内容）
+  useEffect(() => {
+    const hasContent = Boolean(title.trim() || content.trim());
+    if (!hasContent || loading) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [title, content, loading]);
 
   // 分类 / 专栏 / 标签数据
   const { categories, columns, tags, categoriesLoading, columnsLoading, tagsLoading } = usePostTaxonomies();
@@ -318,13 +381,77 @@ export function EnhancedPostEditor({ postId, onSave, onCancel }: PostEditorProps
           {postId ? '编辑文章' : '创建文章'}
         </h1>
 
-        {/* 自动保存状态 */}
-        <AutoSaveStatus
-          isSaving={isSaving}
-          lastSaved={lastSaved}
-          hasDraft={hasDraft}
-        />
+        <div className="flex items-center gap-3">
+          {postId && (
+            <button
+              type="button"
+              onClick={loadRevisions}
+              className="px-3 py-1.5 text-sm border border-border rounded-lg bg-card text-foreground hover:bg-muted transition-colors"
+            >
+              历史版本
+            </button>
+          )}
+          {/* 自动保存状态 */}
+          <AutoSaveStatus
+            isSaving={isSaving}
+            lastSaved={lastSaved}
+            hasDraft={hasDraft}
+          />
+        </div>
       </div>
+
+      {/* 历史版本弹窗 */}
+      {revisionsOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/50 backdrop-blur-xs p-4"
+          onClick={() => setRevisionsOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="文章历史版本"
+        >
+          <div
+            className="w-full max-w-lg bg-card border border-border rounded-xl shadow-xl p-5 max-h-[80vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-border mb-4">
+              <h3 className="text-base font-semibold text-foreground">历史版本快照</h3>
+              <button
+                type="button"
+                onClick={() => setRevisionsOpen(false)}
+                className="text-sm text-muted-foreground hover:text-foreground"
+              >
+                关闭
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto space-y-2.5">
+              {revisionsLoading ? (
+                <p className="text-sm text-muted-foreground text-center py-8">加载中...</p>
+              ) : revisions.length === 0 ? (
+                <p className="text-sm text-muted-foreground text-center py-8">暂无历史版本（编辑保存后自动生成）</p>
+              ) : (
+                revisions.map((rev) => (
+                  <div key={rev.id} className="flex items-center justify-between gap-3 p-3 rounded-lg border border-border bg-muted/40">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-medium text-foreground truncate">{rev.title}</div>
+                      <div className="text-xs text-muted-foreground mt-0.5">
+                        {new Date(rev.created_at).toLocaleString()}
+                        {rev.editor_display_name || rev.editor_username ? ` · ${rev.editor_display_name || rev.editor_username}` : ''}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRestoreRevision(rev.id)}
+                      className="px-3 py-1 text-xs rounded-md bg-primary text-primary-foreground hover:opacity-90 flex-shrink-0"
+                    >
+                      恢复
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {error && (
         <div className="mb-6 p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-red-700 dark:text-red-300">

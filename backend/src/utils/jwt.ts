@@ -207,6 +207,10 @@ export async function verifyToken(
 
   const payload = JSON.parse(base64urlDecode(encodedPayload)) as TokenPayload;
 
+  if (typeof (payload as any).exp !== 'number') {
+    throw new UnauthorizedError('Invalid token: missing expiration');
+  }
+
   if ((payload as any).exp < Math.floor(Date.now() / 1000)) {
     throw new TokenExpiredError();
   }
@@ -251,19 +255,16 @@ async function sign(data: string, secret: string): Promise<string> {
  * @returns Base64 URL编码后的字符串
  */
 function base64urlEncode(data: string | ArrayBuffer): string {
-  let base64: string;
-  
-  if (typeof data === 'string') {
-    base64 = btoa(data);
-  } else {
-    const bytes = new Uint8Array(data);
-    let binary = '';
-    for (let i = 0; i < bytes.length; i++) {
-      binary += String.fromCharCode(bytes[i]);
-    }
-    base64 = btoa(binary);
+  const bytes = typeof data === 'string'
+    ? new TextEncoder().encode(data)
+    : new Uint8Array(data);
+
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
   }
-  
+  const base64 = btoa(binary);
+
   return base64
     .replace(/\+/g, '-')
     .replace(/\//g, '_')
@@ -280,10 +281,15 @@ function base64urlEncode(data: string | ArrayBuffer): string {
  */
 function base64urlDecode(str: string): string {
   str = str.replace(/-/g, '+').replace(/_/g, '/');
-  
+
   while (str.length % 4) {
     str += '=';
   }
-  
-  return atob(str);
+
+  const binary = atob(str);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
 }

@@ -55,7 +55,14 @@ export class ExportService {
     };
 
     if (type === 'posts' || type === 'all') {
-      const posts = await fetchAll(db, 'SELECT * FROM posts ORDER BY id');
+      const posts = await fetchAll(
+        db,
+        `SELECT id, title, slug, summary, content, cover_image, author_id, category_id, column_id,
+                status, visibility, view_count, like_count, comment_count, reading_time,
+                is_pinned, pin_order, published_at, created_at, updated_at, deleted_at
+         FROM posts
+         ORDER BY id`
+      );
       // 还原时必须带上 taxonomy 与关联表，否则文章无法挂回分类/专栏/标签
       const postTags = await fetchAll(db, 'SELECT post_id, tag_id FROM post_tags ORDER BY post_id, tag_id');
       const categories = await fetchAll(db, 'SELECT * FROM categories ORDER BY id');

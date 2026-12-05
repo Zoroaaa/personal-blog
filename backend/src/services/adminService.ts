@@ -12,7 +12,9 @@
  */
 
 import { SoftDeleteHelper } from '../utils/softDeleteHelper';
-import { PAGINATION_CONSTANTS, DATABASE_CONSTANTS, COMMENT_STATUS_CONSTANTS } from '../config/constants';
+import { AUTH_CONSTANTS, PAGINATION_CONSTANTS, DATABASE_CONSTANTS, COMMENT_STATUS_CONSTANTS } from '../config/constants';
+import { RefreshTokenService } from './refreshTokenService';
+import { getConfigValue, isFeatureEnabled } from './configService';
 import type { TotalResult } from '../types/database';
 
 export interface AdminCommentListQuery {
@@ -191,7 +193,9 @@ export class AdminService {
     const offset = (page - 1) * limit;
 
     let sql = `
-      SELECT u.*
+      SELECT u.id, u.username, u.email, u.display_name, u.avatar_url, u.bio,
+             u.role, u.status, u.email_verified, u.github_id, u.github_username,
+             u.created_at, u.updated_at, u.deleted_at
       FROM users u
       WHERE 1=1
     `;
@@ -258,7 +262,8 @@ export class AdminService {
     db: any,
     userId: string,
     status: string,
-    currentUserId: number
+    currentUserId: number,
+    cache?: any
   ): Promise<AdminResult> {
     if (!DATABASE_CONSTANTS.USER_STATUSES.includes(status as any)) {
       return {
@@ -291,6 +296,16 @@ export class AdminService {
     await db.prepare(
       'UPDATE users SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?'
     ).bind(status, userId).run();
+
+    // 非活跃状态立即撤销全部 Refresh Token，并写入 KV 短时吊销标记阻断未过期的 Access Token
+    if (status !== 'active') {
+      await RefreshTokenService.revokeAllUserTokens(db, Number(userId));
+      if (cache) {
+        await cache.put(`user:disabled:${userId}`, '1', { expirationTtl: AUTH_CONSTANTS.JWT_ACCESS_TOKEN_EXPIRY });
+      }
+    } else if (cache) {
+      await cache.delete(`user:disabled:${userId}`);
+    }
 
     return {
       success: true,
@@ -336,7 +351,8 @@ export class AdminService {
   static async deleteUser(
     db: any,
     userId: string,
-    currentUserId: number
+    currentUserId: number,
+    cache?: any
   ): Promise<AdminResult> {
     const user = await db.prepare(
       'SELECT id, username FROM users WHERE id = ?'
@@ -359,6 +375,10 @@ export class AdminService {
     }
 
     await SoftDeleteHelper.softDelete(db, 'users', userId);
+    await RefreshTokenService.revokeAllUserTokens(db, Number(userId));
+    if (cache) {
+      await cache.put(`user:disabled:${userId}`, '1', { expirationTtl: AUTH_CONSTANTS.JWT_ACCESS_TOKEN_EXPIRY });
+    }
 
     return {
       success: true,
@@ -367,21 +387,72 @@ export class AdminService {
   }
 
   static async getSettings(env: any): Promise<AdminResult> {
+    const [siteName, comments, like, registration, rss, search] = await Promise.all([
+      getConfigValue(env, 'site_name', 'Personal Blog'),
+      isFeatureEnabled(env, 'feature_comments'),
+      isFeatureEnabled(env, 'feature_like'),
+      isFeatureEnabled(env, 'feature_registration'),
+      isFeatureEnabled(env, 'feature_rss'),
+      isFeatureEnabled(env, 'feature_search'),
+    ]);
+
     const settings = {
-      siteName: 'Personal Blog',
+      siteName: String(siteName || 'Personal Blog'),
       environment: env.ENVIRONMENT || 'development',
-      apiVersion: '2.0.0',
       features: {
-        analytics: true,
-        comments: true,
-        search: true,
-        media: true
+        comments,
+        like,
+        registration,
+        rss,
+        search,
       }
     };
 
     return {
       success: true,
       data: { settings }
+    };
+  }
+
+  static async getDigestQueueFailures(db: any, limit: number = 50): Promise<AdminResult> {
+    const { results } = await db.prepare(`
+      SELECT q.id, q.user_id, q.notification_id, q.digest_type, q.scheduled_at,
+             q.retry_count, q.error_message, q.created_at,
+             u.username, u.email, n.title as notification_title
+      FROM email_digest_queue q
+      LEFT JOIN users u ON q.user_id = u.id
+      LEFT JOIN notifications n ON q.notification_id = n.id
+      WHERE q.is_sent = 0 AND COALESCE(q.retry_count, 0) > 0
+      ORDER BY q.scheduled_at DESC
+      LIMIT ?
+    `).bind(Math.min(100, Math.max(1, limit))).all();
+
+    return {
+      success: true,
+      data: { items: results || [] }
+    };
+  }
+
+  static async retryDigestQueueItem(db: any, id: string): Promise<AdminResult> {
+    const existing = await db.prepare(
+      'SELECT id FROM email_digest_queue WHERE id = ? AND is_sent = 0'
+    ).bind(id).first();
+
+    if (!existing) {
+      return {
+        success: false,
+        message: 'Digest queue item not found or already sent',
+        statusCode: 404
+      };
+    }
+
+    await db.prepare(
+      'UPDATE email_digest_queue SET retry_count = 0, error_message = NULL, scheduled_at = CURRENT_TIMESTAMP WHERE id = ?'
+    ).bind(id).run();
+
+    return {
+      success: true,
+      data: { retried: true }
     };
   }
 }

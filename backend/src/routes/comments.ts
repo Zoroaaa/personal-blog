@@ -25,6 +25,7 @@ import { createLogger } from '../middleware/requestLogger';
 import { safeParseInt, pathParam } from '../utils/validation';
 import { isFeatureEnabled, getConfigValue } from '../services/configService';
 import { CommentService } from '../services/commentService';
+import { dispatchWebhook } from '../services/webhookService';
 import { COMMENT_CONSTANTS, RATE_LIMIT_CONSTANTS } from '../config/constants';
 import { rateLimit } from '../middleware/rateLimit';
 
@@ -102,6 +103,19 @@ commentRoutes.post('/', requireAuth, rateLimit({
       parentId: body.parentId,
       userId: user.userId
     });
+
+    try {
+      c.executionCtx?.waitUntil(
+        dispatchWebhook(c.env, 'comment.created', {
+          commentId: result.comment?.id,
+          postId: body.postId,
+          userId: user.userId,
+          status: result.comment?.status,
+        })
+      );
+    } catch {
+      // 测试环境无 executionCtx 时忽略
+    }
 
     return c.json(successResponse({
       id: result.comment?.id,

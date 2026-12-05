@@ -7,7 +7,7 @@
  * - 提供「恢复默认」，避免用户调乱后找不到回去的路。
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 
 const STORAGE_KEY = 'blog_reading_prefs';
 const DEFAULTS = { fontSize: 16, lineHeight: 1.8 };
@@ -34,6 +34,25 @@ function loadPrefs(): ReadingPrefs {
 export function ReadingSettings() {
   const [prefs, setPrefs] = useState<ReadingPrefs>(loadPrefs);
   const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [open]);
 
   // 把偏好写到正文容器的 CSS 变量；markdown.css 用 var(--article-font-size) 等读取
   useEffect(() => {
@@ -52,7 +71,7 @@ export function ReadingSettings() {
   const update = (patch: Partial<ReadingPrefs>) => setPrefs((prev) => ({ ...prev, ...patch }));
 
   return (
-    <div className="relative inline-block">
+    <div className="relative inline-block" ref={containerRef}>
       <button
         onClick={() => setOpen((v) => !v)}
         className="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-muted text-foreground rounded-lg hover:bg-accent transition-colors"

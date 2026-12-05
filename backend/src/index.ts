@@ -411,6 +411,20 @@ app.get('/sitemap.xml', async (c) => {
   });
 });
 
+app.get('/robots.txt', (c) => {
+  const baseUrl = (c.env.FRONTEND_URL || new URL(c.req.url).origin).replace(/\/$/, '');
+  const body = [
+    'User-agent: *',
+    'Allow: /',
+    'Disallow: /admin',
+    'Disallow: /api/',
+    `Sitemap: ${baseUrl}/sitemap.xml`,
+  ].join('\n');
+  return c.text(body, 200, {
+    'Cache-Control': 'public, max-age=86400',
+  });
+});
+
 // ============= RSS / JSON Feed =============
 // feature_rss 关闭时返回 404（与前端配置开关保持一致）；
 // 不做 KV 缓存，避免发文章后订阅源长时间不更新（见 feedService 文件头）。
@@ -636,6 +650,11 @@ const scheduled: ExportedHandlerScheduledHandler<Env> = async (event, env, ctx) 
       }
 
       await cleanupSentDigestItems(env.DB, 30);
+
+      // 清理超过 90 天的原始访问明细，控制 D1 view_history 行数增长
+      await env.DB.prepare(
+        "DELETE FROM view_history WHERE created_at < datetime('now', '-90 days')"
+      ).run();
     }
   } catch (error) {
     sysLogger.error('Scheduled task error:', error);

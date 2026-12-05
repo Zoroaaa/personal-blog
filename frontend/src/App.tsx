@@ -24,6 +24,7 @@ import { Footer } from './components/Footer';
 import { ErrorBoundary, PageErrorBoundary } from './components/ErrorBoundary';
 import { useSiteConfig } from './hooks/useSiteConfig';
 import { ToastProvider } from './components/Toast';
+import { ConfirmProvider } from './components/common/ConfirmDialog';
 
 // 路由级代码分割：页面组件按需加载，避免全部打进首屏 bundle
 const HomePage = lazy(() => import('./pages/HomePage').then((m) => ({ default: m.HomePage })));
@@ -200,7 +201,8 @@ function App() {
   return (
     <ErrorBoundary>
       <ToastProvider>
-        <BrowserRouter>
+        <ConfirmProvider>
+          <BrowserRouter>
           <div className="min-h-screen flex flex-col">
             {/* 配置加载失败提示：无缓存时会回落默认配置，必须让管理员看到而不是静默降级 */}
             {configError && (
@@ -225,6 +227,7 @@ function App() {
             <Footer />
           </div>
         </BrowserRouter>
+        </ConfirmProvider>
       </ToastProvider>
     </ErrorBoundary>
   );

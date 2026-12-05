@@ -12,12 +12,31 @@
  * @created 2024-01-01
  */
 
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useTheme, themeColors, fontSizeOptions, themeModeOptions, ThemeMode } from '../stores/themeStore';
 
 export function ThemeToggle() {
   const [isOpen, setIsOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
   const { config, actualMode, setThemeMode, setPrimaryColor, setFontSize } = useTheme();
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setIsOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [isOpen]);
   
   // 切换主题菜单
   const toggleMenu = () => {
@@ -67,10 +86,12 @@ export function ThemeToggle() {
   };
   
   return (
-    <div className="relative">
+    <div className="relative" ref={containerRef}>
       {/* 主题切换按钮 */}
       <button
         onClick={toggleMenu}
+        aria-expanded={isOpen}
+        aria-haspopup="true"
         className="flex items-center space-x-2 text-foreground hover:text-primary dark:hover:text-primary px-3 py-2 rounded-md text-sm font-medium transition-colors"
         aria-label="主题设置"
       >
@@ -105,7 +126,7 @@ export function ThemeToggle() {
                 <button
                   key={color.value}
                   onClick={() => handleColorChange(color.value)}
-                  className={`w-8 h-8 rounded-full transition-transform ${config.primaryColor === color.value ? 'ring-2 ring-offset-2 ring-primary/50 dark:ring-offset-gray-800 scale-110' : 'hover:scale-105'}`}
+                  className={`w-8 h-8 rounded-full transition-transform ${config.primaryColor === color.value ? 'ring-2 ring-offset-2 ring-primary/50 ring-offset-card scale-110' : 'hover:scale-105'}`}
                   style={{ backgroundColor: color.value }}
                   aria-label={color.name}
                 />

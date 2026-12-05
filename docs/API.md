@@ -151,11 +151,15 @@ Personal Blog 的 HTTP 接口参考。基础路径 `/api`；订阅源、站点�
 
 | 方法 | 路径 | 认证 | 说明 |
 |------|------|------|------|
-| GET | `/api/posts/admin` | 登录 | 后台列表；`page`、`limit`、`status`（draft/published/archived）、`keyword` |
+| GET | `/api/posts/admin` | 管理员 | 后台列表；`page`、`limit`、`status`（draft/published/archived）、`keyword` |
+| GET | `/api/posts/trash` | 管理员 | 回收站已软删文章列表 |
 | GET | `/api/posts/admin/:id` | 登录 | 后台单篇（作者本人或管理员） |
 | POST | `/api/posts` | 登录 | 创建文章，返回 `{ id, slug }`（201） |
 | PUT | `/api/posts/:id` | 登录 | 更新文章（作者本人或管理员） |
-| DELETE | `/api/posts/:id` | 管理员 | 软删除文章并清理文章图片 |
+| DELETE | `/api/posts/:id` | 管理员 | 软删除文章（移入回收站，保留 R2 附件以便恢复） |
+| POST | `/api/posts/:id/restore` | 管理员 | 从回收站恢复已软删文章 |
+| GET | `/api/posts/:id/revisions` | 登录 | 获取文章历史版本快照（作者本人或管理员，最多 20 条） |
+| POST | `/api/posts/:id/revisions/:revisionId/restore` | 登录 | 恢复文章到指定历史版本 |
 | GET | `/api/posts/:id/schedule` | 登录 | 查询定时发布：`{ scheduledPublishAt }` |
 | PUT | `/api/posts/:id/schedule` | 登录 | 设置定时；`{ publishAt: "ISO 时间" }` |
 | DELETE | `/api/posts/:id/schedule` | 登录 | 取消定时 |
@@ -372,8 +376,9 @@ Personal Blog 的 HTTP 接口参考。基础路径 `/api`；订阅源、站点�
 |------|------|------|------|
 | POST | `/api/upload` | 登录 | 上传图片（`multipart/form-data`，字段 `file`） |
 | POST | `/api/upload/file` | 登录 | 上传普通文件 |
-| GET | `/api/upload/:filename` | 登录 | 获取文件信息 |
-| DELETE | `/api/upload/:filename` | 登录 | 删除文件 |
+| GET | `/api/upload/list` | 管理员 | 分页列出 R2 存储对象（支持 `prefix`/`cursor`/`limit`） |
+| GET | `/api/upload/:filename` | 登录 | 获取文件信息（支持 `files/...` 多段路径） |
+| DELETE | `/api/upload/:filename` | 登录 | 删除文件（支持 `files/...` 多段路径；无属主元数据仅限管理员） |
 | GET | `/api/upload/limits/public` | 否 | 公开上传限制（类型、大小） |
 
 上传会校验扩展名与文件魔数；公开访问统一走 `/api/media/*`，图片内联，其他附件强制 `Content-Disposition: attachment` 并带 `nosniff` 与沙箱 CSP。
@@ -399,7 +404,8 @@ Personal Blog 的 HTTP 接口参考。基础路径 `/api`；订阅源、站点�
 |------|------|------|
 | GET | `/feed.xml` | RSS 2.0，最近 20 篇公开文章；`feature_rss` 关闭时 404 |
 | GET | `/feed.json` | JSON Feed 1.1，同数据源；`feature_rss` 关闭时 404 |
-| GET | `/sitemap.xml` | 站点地图 |
+| GET | `/sitemap.xml` | 站点地图（首页、归档、关于、分类/标签/专栏及公开文章） |
+| GET | `/robots.txt` | 爬虫规则与 Sitemap 声明 |
 | GET | `/posts/:slug` | Worker 读取文章 meta 后注入 SPA 壳 `<head>` |
 
 `/feed.xml`、`/feed.json`、`/sitemap.xml`、`/posts/*` 在 `backend/wrangler.toml` 的 `run_worker_first` 中优先进入 Worker。Feed 不写 KV 缓存，`Cache-Control: public, max-age=600`。

@@ -34,6 +34,7 @@ export default {
           900: 'var(--primary-900)',
           950: 'var(--primary-950)',
           DEFAULT: 'rgb(var(--primary-rgb) / <alpha-value>)',
+          foreground: 'rgb(var(--color-primary-foreground) / <alpha-value>)',
         },
         // 语义化颜色系统
         background: 'rgb(var(--color-background) / <alpha-value>)',
@@ -53,6 +54,10 @@ export default {
         accent: {
           DEFAULT: 'rgb(var(--color-accent) / <alpha-value>)',
           foreground: 'rgb(var(--color-accent-foreground) / <alpha-value>)',
+        },
+        destructive: {
+          DEFAULT: 'rgb(var(--color-destructive) / <alpha-value>)',
+          foreground: 'rgb(var(--color-destructive-foreground) / <alpha-value>)',
         },
         border: 'rgb(var(--color-border) / <alpha-value>)',
         input: 'rgb(var(--color-border) / <alpha-value>)',

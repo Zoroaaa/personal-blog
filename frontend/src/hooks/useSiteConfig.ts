@@ -150,18 +150,35 @@ const CACHE_TTL = 5 * 60 * 1000; // 5分钟
 let isFetching = false;
 let fetchPromise: Promise<void> | null = null;
 
+// 模块级共享配置状态与订阅者集合，避免多组件挂载时各自维护独立副本与重复解析 localStorage
+let sharedState: ConfigState = {
+  config: null,
+  loading: true,
+  error: null,
+  lastFetch: null
+};
+const stateListeners = new Set<(next: ConfigState) => void>();
+
+function setSharedState(updater: ConfigState | ((prev: ConfigState) => ConfigState)) {
+  sharedState = typeof updater === 'function' ? updater(sharedState) : updater;
+  stateListeners.forEach((listener) => listener(sharedState));
+}
+
 // ============= React Hook =============
 
 /**
  * 使用网站配置的Hook
  */
 export function useSiteConfig() {
-  const [state, setState] = useState<ConfigState>({
-    config: null,
-    loading: true,
-    error: null,
-    lastFetch: null
-  });
+  const [state, setLocalState] = useState<ConfigState>(sharedState);
+
+  useEffect(() => {
+    stateListeners.add(setLocalState);
+    setLocalState(sharedState);
+    return () => {
+      stateListeners.delete(setLocalState);
+    };
+  }, []);
   
   const syncWithTheme = useThemeStore(state => state.syncWithSiteConfig);
   const { user } = useAuthStore();
@@ -289,7 +306,7 @@ export function useSiteConfig() {
       const cachedConfig = getCachedConfig();
       if (cachedConfig) {
         syncThemeConfig(cachedConfig);
-        setState({
+        setSharedState({
           config: cachedConfig,
           loading: false,
           error: null,
@@ -305,7 +322,7 @@ export function useSiteConfig() {
     // 创建并缓存Promise，供其他组件等待
     fetchPromise = (async () => {
       try {
-        setState(prev => ({ ...prev, loading: true, error: null }));
+        setSharedState(prev => ({ ...prev, loading: true, error: null }));
         
         let configResponse;
         let apiConfig;
@@ -352,7 +369,7 @@ export function useSiteConfig() {
         setCachedConfig(config);
         syncThemeConfig(config); // 同步主题配置
         
-        setState({
+        setSharedState({
           config,
           loading: false,
           error: null,
@@ -365,7 +382,7 @@ export function useSiteConfig() {
         const cachedConfig = getCachedConfig();
         if (cachedConfig) {
           syncThemeConfig(cachedConfig);
-          setState({
+          setSharedState({
             config: cachedConfig,
             loading: false,
             error: null,
@@ -374,7 +391,7 @@ export function useSiteConfig() {
         } else {
           // 无缓存且请求失败：仍然渲染默认配置保证可用，但必须把失败暴露给 App 顶部提示条，
           // 否则站点名/主色会静默变成默认值，管理员以为「配置丢了」。
-          setState({
+          setSharedState({
             config: DEFAULT_CONFIG,
             loading: false,
             error: getUserErrorMessage(error, '站点配置加载失败，当前显示默认设置'),
@@ -407,8 +424,8 @@ export function useSiteConfig() {
       const response = await api.updateConfig(key, processedValue);
       
       if (response.success) {
-        // 立即更新本地状态
-        setState(prev => {
+        // 立即更新全局共享状态，Header/Footer 等组件同步生效
+        setSharedState(prev => {
           let newValue = processedValue;
           if (key === 'footer_links') {
             newValue = processFooterLinks(processedValue);
@@ -462,10 +479,13 @@ export function useSiteConfig() {
   
   // 组件挂载时自动获取配置，或当用户角色变化时重新获取
   useEffect(() => {
+    if (sharedState.config && !isAdmin) {
+      return;
+    }
     const cachedConfig = getCachedConfig();
     if (cachedConfig) {
       syncThemeConfig(cachedConfig);
-      setState({
+      setSharedState({
         config: cachedConfig,
         loading: false,
         error: null,

@@ -6,7 +6,7 @@
  * @author 博客系统
  */
 
-import type { RefObject } from 'react';
+import { useRef, type RefObject } from 'react';
 import type { EditorTab } from '../../hooks/useMarkdownEditor';
 import { ContentStats } from '../ContentStats';
 import { SplitPreview } from '../MarkdownPreview';
@@ -34,6 +34,19 @@ export function MarkdownEditorPane({
   detectedLinks,
   onConvertLink,
 }: MarkdownEditorPaneProps) {
+  const previewRef = useRef<HTMLDivElement>(null);
+
+  // 分栏模式同步滚动：按编辑框滚动比例同步右侧预览位置
+  const handleEditorScroll = (e: React.UIEvent<HTMLTextAreaElement>) => {
+    if (activeTab !== 'split' || !previewRef.current) return;
+    const el = e.currentTarget;
+    const maxScroll = el.scrollHeight - el.clientHeight;
+    if (maxScroll <= 0) return;
+    const ratio = el.scrollTop / maxScroll;
+    const previewMax = previewRef.current.scrollHeight - previewRef.current.clientHeight;
+    previewRef.current.scrollTop = ratio * Math.max(0, previewMax);
+  };
+
   return (
     <div className={`grid gap-4 ${activeTab === 'split' ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1'}`}>
       {/* 编辑区域 */}
@@ -45,6 +58,7 @@ export function MarkdownEditorPane({
             onChange={(e) => onChange(e.target.value)}
             onPaste={onPaste}
             onKeyDown={onKeyDown}
+            onScroll={handleEditorScroll}
             disabled={importing}
             className="w-full px-4 py-3 border border-border rounded-lg focus:ring-2 focus:ring-primary font-mono text-sm dark:bg-muted dark:text-foreground disabled:opacity-50 resize-y"
             rows={activeTab === 'split' ? 30 : 20}
@@ -88,7 +102,7 @@ export function MarkdownEditorPane({
 
       {/* 预览区域 */}
       {(activeTab === 'preview' || activeTab === 'split') && (
-        <SplitPreview content={content} isVisible={true} />
+        <SplitPreview content={content} isVisible={true} scrollContainerRef={previewRef} />
       )}
     </div>
   );

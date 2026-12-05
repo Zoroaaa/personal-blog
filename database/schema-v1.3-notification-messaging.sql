@@ -200,7 +200,7 @@ CREATE TABLE IF NOT EXISTS email_digest_queue (
 
 CREATE INDEX IF NOT EXISTS idx_email_digest_queue_user_id ON email_digest_queue(user_id);
 CREATE INDEX IF NOT EXISTS idx_email_digest_queue_scheduled ON email_digest_queue(scheduled_at, is_sent);
-CREATE INDEX IF NOT EXISTS idx_email_digest_queue_pending ON email_digest_queue(scheduled_at) WHERE is_sent = 0 AND scheduled_at <= datetime('now');
+CREATE INDEX IF NOT EXISTS idx_email_digest_queue_pending ON email_digest_queue(scheduled_at) WHERE is_sent = 0;
 
 -- ============= 视图 =============
 

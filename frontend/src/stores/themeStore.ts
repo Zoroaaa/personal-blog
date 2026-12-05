@@ -258,22 +258,30 @@ export const useThemeStore = create<ThemeState>()(
   )
 );
 
-// 主题管理钩子
+// 主题管理钩子：按字段订阅，避免无关状态变化触发重渲染
 export function useTheme() {
-  const store = useThemeStore();
-  
+  const mode = useThemeStore((s) => s.mode);
+  const primaryColor = useThemeStore((s) => s.primaryColor);
+  const fontSize = useThemeStore((s) => s.fontSize);
+  const actualMode = useThemeStore((s) => s.actualMode);
+  const toggleTheme = useThemeStore((s) => s.toggleTheme);
+  const setThemeMode = useThemeStore((s) => s.setThemeMode);
+  const setPrimaryColor = useThemeStore((s) => s.setPrimaryColor);
+  const setFontSize = useThemeStore((s) => s.setFontSize);
+  const syncWithSiteConfig = useThemeStore((s) => s.syncWithSiteConfig);
+
   return {
     config: {
-      mode: store.mode,
-      primaryColor: store.primaryColor,
-      fontSize: store.fontSize
+      mode,
+      primaryColor,
+      fontSize
     },
-    actualMode: store.actualMode,
-    toggleTheme: store.toggleTheme,
-    setThemeMode: store.setThemeMode,
-    setPrimaryColor: store.setPrimaryColor,
-    setFontSize: store.setFontSize,
-    syncWithSiteConfig: store.syncWithSiteConfig
+    actualMode,
+    toggleTheme,
+    setThemeMode,
+    setPrimaryColor,
+    setFontSize,
+    syncWithSiteConfig
   };
 }
 

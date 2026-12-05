@@ -40,7 +40,7 @@ export function PostActionsBar({
             disabled={liking}
             className={`flex items-center space-x-2 px-4 py-2 rounded-lg transition-colors ${
               post.isLiked
-                ? 'bg-red-50 text-red-600'
+                ? 'bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400'
                 : 'bg-muted text-foreground hover:bg-border'
             } disabled:opacity-50`}
           >
@@ -66,7 +66,7 @@ export function PostActionsBar({
           disabled={favoriting}
           className={`flex items-center space-x-2 px-4 py-2 rounded-lg transition-colors ${
             post.isFavorited
-              ? 'bg-amber-50 text-amber-600'
+              ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400'
               : 'bg-muted text-foreground hover:bg-border'
           } disabled:opacity-50`}
           title={post.isFavorited ? '取消收藏' : '收藏'}

@@ -49,6 +49,7 @@ export const CodeComponent: Components['code'] = ({ node, inline, className, chi
   // 因此同时处理成功态、降级路径与失败态，避免用户重复点击却不知是否成功。
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
+  const [wrapped, setWrapped] = useState(false);
   const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -94,27 +95,37 @@ export const CodeComponent: Components['code'] = ({ node, inline, className, chi
       <div className="relative group my-4">
         <div className="flex items-center justify-between px-4 py-2 bg-slate-800 rounded-t-lg border-b border-slate-700">
           <span className="text-xs text-slate-400 uppercase font-medium tracking-wider">{language}</span>
-          <button
-            onClick={handleCopy}
-            className={`text-xs transition-colors flex items-center gap-1 ${
-              copied ? 'text-green-400' : copyFailed ? 'text-red-400' : 'text-slate-400 hover:text-slate-100'
-            }`}
-            title={copied ? '已复制' : copyFailed ? '复制失败，请手动选择' : '复制代码'}
-            aria-label={copied ? '已复制' : '复制代码'}
-          >
-            {copied ? (
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-              </svg>
-            ) : (
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
-              </svg>
-            )}
-            {copied ? '已复制' : copyFailed ? '复制失败' : '复制'}
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setWrapped((v) => !v)}
+              className="text-xs text-slate-400 hover:text-slate-100 transition-colors"
+              title={wrapped ? '切换为横向滚动' : '切换为自动换行'}
+            >
+              {wrapped ? '取消换行' : '自动换行'}
+            </button>
+            <button
+              onClick={handleCopy}
+              className={`text-xs transition-colors flex items-center gap-1 ${
+                copied ? 'text-green-400' : copyFailed ? 'text-red-400' : 'text-slate-400 hover:text-slate-100'
+              }`}
+              title={copied ? '已复制' : copyFailed ? '复制失败，请手动选择' : '复制代码'}
+              aria-label={copied ? '已复制' : '复制代码'}
+            >
+              {copied ? (
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                </svg>
+              ) : (
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                </svg>
+              )}
+              {copied ? '已复制' : copyFailed ? '复制失败' : '复制'}
+            </button>
+          </div>
         </div>
-        <pre className="!mt-0 !rounded-t-none bg-slate-900 text-slate-100 p-4 rounded-b-lg overflow-x-auto">
+        <pre className={`!mt-0 !rounded-t-none bg-slate-900 text-slate-100 p-4 rounded-b-lg ${wrapped ? 'whitespace-pre-wrap break-words overflow-x-hidden' : 'overflow-x-auto'}`}>
           <code className={className} {...props}>{children}</code>
         </pre>
       </div>
@@ -193,8 +204,10 @@ export const HeadingComponent = (level: number): Components[`h${1 | 2 | 3 | 4 | 
               window.scrollTo({ top: elementPosition - offset, behavior: 'smooth' });
               window.location.hash = id;
             }
+            const shareUrl = `${window.location.origin}${window.location.pathname}#${id}`;
+            navigator.clipboard?.writeText(shareUrl).catch(() => {});
           }}
-          className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-primary transition-opacity cursor-pointer"
+          className="opacity-60 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 text-muted-foreground hover:text-primary transition-opacity cursor-pointer"
           title="复制链接"
         >
           <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -349,13 +362,36 @@ export interface TocItem {
  */
 export function generateToc(content: string): TocItem[] {
   const toc: TocItem[] = [];
-  const headingRegex = /^(#{1,6})\s+(.+)$/gm;
-  let match;
+  const lines = content.split(/\r?\n/);
+  let inFence = false;
+  let fenceChar = '';
+  const slugCounts = new Map<string, number>();
 
-  while ((match = headingRegex.exec(content)) !== null) {
+  for (const line of lines) {
+    const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      const marker = fenceMatch[1][0];
+      if (!inFence) {
+        inFence = true;
+        fenceChar = marker;
+      } else if (marker === fenceChar) {
+        inFence = false;
+        fenceChar = '';
+      }
+      continue;
+    }
+
+    if (inFence) continue;
+
+    const match = line.match(/^(#{1,6})\s+(.+)$/);
+    if (!match) continue;
+
     const level = match[1].length;
     const text = match[2].trim();
-    const id = generateSlug(text);
+    const baseId = generateSlug(text);
+    const count = slugCounts.get(baseId) ?? 0;
+    slugCounts.set(baseId, count + 1);
+    const id = count === 0 ? baseId : `${baseId}-${count}`;
     toc.push({ level, text, id });
   }
 

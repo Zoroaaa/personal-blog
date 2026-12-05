@@ -21,7 +21,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuthStore } from '../stores/authStore';
 
 // 定义有效的标签页列表
-const VALID_ADMIN_TABS = ['posts', 'categories', 'tags', 'columns', 'comments', 'users', 'analytics'] as const;
+const VALID_ADMIN_TABS = ['posts', 'categories', 'tags', 'columns', 'comments', 'users', 'media', 'analytics'] as const;
 type ValidAdminTab = typeof VALID_ADMIN_TABS[number];
 import { api } from '../utils/api';
 // 导入新增的组件
@@ -31,9 +31,10 @@ import { ColumnManager } from '../components/ColumnManager';
 import { EnhancedPostEditor } from '../components/EnhancedPostEditor';
 import { transformPost, transformCommentList, transformUserList } from '../utils/apiTransformer';
 import { useToast } from '../components/Toast';
+import { useConfirm } from '../components/common/ConfirmDialog';
 
 // 定义管理后台的标签页类型 - 添加 categories, tags 和 columns
-type AdminTab = 'posts' | 'comments' | 'users' | 'analytics' | 'categories' | 'tags' | 'columns';
+type AdminTab = 'posts' | 'comments' | 'users' | 'media' | 'analytics' | 'categories' | 'tags' | 'columns';
 
 // 定义评论状态类型
 type CommentStatus = 'approved' | 'pending' | 'rejected';
@@ -49,6 +50,7 @@ export function AdminPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { showSuccess, showError } = useToast();
+  const confirm = useConfirm();
 
   // 从URL参数获取当前标签页
   const getTabFromUrl = (): AdminTab => {
@@ -79,6 +81,15 @@ export function AdminPage() {
   const [postStatus, setPostStatus] = useState<'all' | 'draft' | 'published' | 'archived'>('all');
   const [postKeywordInput, setPostKeywordInput] = useState('');
   const [postKeyword, setPostKeyword] = useState('');
+  const [postViewMode, setPostViewMode] = useState<'active' | 'trash'>('active');
+  const [trashedPosts, setTrashedPosts] = useState<any[]>([]);
+  const [trashedLoading, setTrashedLoading] = useState(false);
+
+  // 媒体管理状态
+  const [mediaFiles, setMediaFiles] = useState<any[]>([]);
+  const [mediaLoading, setMediaLoading] = useState(false);
+  const [mediaCursor, setMediaCursor] = useState<string | null>(null);
+  const [mediaTruncated, setMediaTruncated] = useState(false);
   
   // 评论管理状态
   const [comments, setComments] = useState<any[]>([]);
@@ -98,6 +109,8 @@ export function AdminPage() {
   const [analytics, setAnalytics] = useState<any>(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [analyticsError, setAnalyticsError] = useState('');
+  const [digestQueue, setDigestQueue] = useState<any[]>([]);
+  const [digestLoading, setDigestLoading] = useState(false);
   
   // 当URL参数变化时，同步更新activeTab状态
   useEffect(() => {
@@ -135,9 +148,17 @@ export function AdminPage() {
   // 加载文章列表
   useEffect(() => {
     if (activeTab === 'posts' && !showCreateForm) {
-      loadPosts();
+      if (postViewMode === 'trash') {
+        loadTrashedPosts();
+      } else {
+        loadPosts();
+      }
+    } else if (activeTab === 'media') {
+      loadMediaFiles();
+    } else if (activeTab === 'analytics') {
+      loadDigestQueue();
     }
-  }, [activeTab, showCreateForm, postStatus, postKeyword]);
+  }, [activeTab, showCreateForm, postStatus, postKeyword, postViewMode]);
   
   // 加载文章详情用于编辑
   const loadPostForEdit = async (postId: number) => {
@@ -181,7 +202,8 @@ export function AdminPage() {
   
   // 删除文章
   const handleDeletePost = async (postId: number) => {
-    if (!confirm('确定要删除这篇文章吗？')) return;
+    const confirmed = await confirm({ title: '移入回收站', message: '确定要删除这篇文章吗？删除后可在回收站恢复。', danger: true });
+    if (!confirmed) return;
     
     try {
       setLoading(true);
@@ -303,7 +325,8 @@ export function AdminPage() {
   
   // 软删除用户
   const softDeleteUser = async (id: number) => {
-    if (!confirm('确定要删除该用户吗？此操作为软删除，用户数据将保留。')) return;
+    const confirmed = await confirm({ title: '软删除用户', message: '确定要删除该用户吗？此操作为软删除，用户数据将保留。', danger: true });
+    if (!confirmed) return;
     try {
       setUsersLoading(true);
       await api.deleteUser(id);
@@ -338,6 +361,89 @@ export function AdminPage() {
     }
   };
 
+  const loadTrashedPosts = async () => {
+    try {
+      setTrashedLoading(true);
+      const res = await api.getTrashedPosts({ page: '1', limit: '50' });
+      if (res.success && res.data) {
+        setTrashedPosts(res.data.posts || []);
+      }
+    } catch (err: any) {
+      showError(err?.message || '加载回收站失败');
+    } finally {
+      setTrashedLoading(false);
+    }
+  };
+
+  const handleRestorePost = async (postId: number) => {
+    try {
+      await api.restorePost(postId);
+      setTrashedPosts((prev) => prev.filter((p) => p.id !== postId));
+      showSuccess('文章已从回收站恢复');
+    } catch (err: any) {
+      showError(err?.message || '恢复文章失败');
+    }
+  };
+
+  const loadMediaFiles = async (cursor?: string | null) => {
+    try {
+      setMediaLoading(true);
+      const res = await api.listUploadedFiles({
+        limit: '50',
+        ...(cursor ? { cursor } : {}),
+      });
+      if (res.success && res.data) {
+        const files = res.data.files || [];
+        setMediaFiles((prev) => (cursor ? [...prev, ...files] : files));
+        setMediaTruncated(Boolean(res.data.truncated));
+        setMediaCursor(res.data.cursor || null);
+      }
+    } catch (err: any) {
+      showError(err?.message || '加载媒体列表失败');
+    } finally {
+      setMediaLoading(false);
+    }
+  };
+
+  const handleDeleteMedia = async (filename: string) => {
+    const confirmed = await confirm({
+      title: '删除媒体文件',
+      message: `确定永久删除 R2 文件「${filename}」吗？引用此文件的文章将无法加载。`,
+      danger: true,
+    });
+    if (!confirmed) return;
+    try {
+      await api.deleteFile(filename);
+      setMediaFiles((prev) => prev.filter((f) => f.filename !== filename));
+      showSuccess('文件已删除');
+    } catch (err: any) {
+      showError(err?.message || '删除文件失败');
+    }
+  };
+
+  const loadDigestQueue = async () => {
+    try {
+      setDigestLoading(true);
+      const res = await api.getDigestQueueFailures();
+      if (res.success && res.data) {
+        setDigestQueue(res.data.items || []);
+      }
+    } catch {
+    } finally {
+      setDigestLoading(false);
+    }
+  };
+
+  const handleRetryDigest = async (id: number) => {
+    try {
+      await api.retryDigestQueueItem(id);
+      setDigestQueue((prev) => prev.filter((item) => item.id !== id));
+      showSuccess('已重置重试状态，下次定时任务将重新投递');
+    } catch (err: any) {
+      showError(err?.message || '重置失败');
+    }
+  };
+
   // 渲染不同的标签页内容
   const renderTabContent = () => {
     switch (activeTab) {
@@ -345,7 +451,25 @@ export function AdminPage() {
         return (
           <div className="space-y-6">
             <div className="flex justify-between items-center">
-              <h2 className="text-2xl font-bold text-foreground">文章管理</h2>
+              <div className="flex items-center gap-3">
+                <h2 className="text-2xl font-bold text-foreground">文章管理</h2>
+                <div className="inline-flex rounded-lg border border-border bg-muted p-0.5 text-sm">
+                  <button
+                    type="button"
+                    onClick={() => setPostViewMode('active')}
+                    className={`px-3 py-1 rounded-md transition-colors ${postViewMode === 'active' ? 'bg-card text-foreground shadow-sm font-medium' : 'text-muted-foreground hover:text-foreground'}`}
+                  >
+                    全部文章
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPostViewMode('trash')}
+                    className={`px-3 py-1 rounded-md transition-colors ${postViewMode === 'trash' ? 'bg-card text-foreground shadow-sm font-medium' : 'text-muted-foreground hover:text-foreground'}`}
+                  >
+                    回收站
+                  </button>
+                </div>
+              </div>
               <button
                 onClick={() => {
                   setShowCreateForm(true);
@@ -385,6 +509,42 @@ export function AdminPage() {
               </div>
             ) : (
               <div>
+                {postViewMode === 'trash' ? (
+                  <div>
+                    {trashedLoading ? (
+                      <div className="text-center py-8">
+                        <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+                        <p className="mt-2 text-muted-foreground">加载回收站中...</p>
+                      </div>
+                    ) : trashedPosts.length === 0 ? (
+                      <div className="text-center py-12 bg-muted rounded-lg">
+                        <p className="text-muted-foreground">回收站为空</p>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {trashedPosts.map((post) => (
+                          <div key={post.id} className="flex flex-wrap items-center justify-between gap-4 border border-border rounded-lg p-4 bg-card">
+                            <div className="min-w-0 flex-1">
+                              <h3 className="text-base font-semibold text-foreground truncate">{post.title}</h3>
+                              <p className="text-xs text-muted-foreground mt-1">
+                                删除时间：{post.deleted_at ? new Date(post.deleted_at).toLocaleString() : '未知'}
+                                {post.category_name ? ` · 分类：${post.category_name}` : ''}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleRestorePost(post.id)}
+                              className="px-4 py-1.5 text-sm rounded-lg bg-primary text-primary-foreground hover:opacity-90 transition-opacity"
+                            >
+                              恢复文章
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <>
                 {/* 筛选条：文章多起来后只按创建时间倒序一屏 100 条无法定位，先补状态+关键词两个维度 */}
                 <form
                   onSubmit={(e) => {
@@ -514,6 +674,8 @@ export function AdminPage() {
                     ))}
                   </div>
                 )}
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -592,6 +754,7 @@ export function AdminPage() {
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap">
                           <select
+                            aria-label="评论状态"
                             value={comment.status}
                             onChange={(e) => updateCommentStatus(comment.id, e.target.value as CommentStatus)}
                             className={`border border-border bg-card rounded px-2 py-1 text-sm ${
@@ -607,7 +770,8 @@ export function AdminPage() {
                         <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
                           <button
                             onClick={async () => {
-                              if (!confirm('确定要删除该评论吗？此操作为软删除。')) return;
+                              const confirmed = await confirm({ title: '删除评论', message: '确定要删除该评论吗？此操作为软删除。', danger: true });
+                              if (!confirmed) return;
                               try {
                                 await api.deleteComment(comment.id);
                                 setComments(prevComments => prevComments.filter(c => c.id !== comment.id));
@@ -701,6 +865,7 @@ export function AdminPage() {
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap">
                           <select
+                            aria-label="用户角色"
                             value={userItem.role}
                             onChange={(e) => updateUserRole(userItem.id, e.target.value as UserRole)}
                             className="border border-border bg-card rounded px-2 py-1 text-sm"
@@ -711,6 +876,7 @@ export function AdminPage() {
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap">
                           <select
+                            aria-label="用户状态"
                             value={userItem.status || 'active'}
                             onChange={(e) => updateUserStatus(userItem.id, e.target.value as UserStatus)}
                             className={`border border-border bg-card rounded px-2 py-1 text-sm ${
@@ -744,6 +910,103 @@ export function AdminPage() {
               totalPages={usersTotalPages}
               onPageChange={(p) => setUsersPage(p)}
             />
+          </div>
+        );
+
+      case 'media':
+        return (
+          <div className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-2xl font-bold text-foreground">媒体管理</h2>
+                <p className="text-sm text-muted-foreground mt-1">查看并清理 Cloudflare R2 中的图片与附件对象</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => loadMediaFiles()}
+                disabled={mediaLoading}
+                className="px-4 py-2 text-sm border border-border rounded-lg bg-card text-foreground hover:bg-muted disabled:opacity-50"
+              >
+                {mediaLoading ? '刷新中...' : '刷新列表'}
+              </button>
+            </div>
+
+            {mediaLoading && mediaFiles.length === 0 ? (
+              <div className="text-center py-8">
+                <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+                <p className="mt-2 text-muted-foreground">正在加载 R2 文件列表...</p>
+              </div>
+            ) : mediaFiles.length === 0 ? (
+              <div className="text-center py-12 bg-muted rounded-lg text-muted-foreground">
+                暂无媒体文件
+              </div>
+            ) : (
+              <>
+                <div className="overflow-x-auto border border-border rounded-lg">
+                  <table className="min-w-full divide-y divide-border">
+                    <thead className="bg-muted">
+                      <tr>
+                        <th className="px-4 py-3 text-left text-xs font-medium text-muted-foreground uppercase">文件</th>
+                        <th className="px-4 py-3 text-left text-xs font-medium text-muted-foreground uppercase">大小</th>
+                        <th className="px-4 py-3 text-left text-xs font-medium text-muted-foreground uppercase">上传时间</th>
+                        <th className="px-4 py-3 text-right text-xs font-medium text-muted-foreground uppercase">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody className="bg-card divide-y divide-border">
+                      {mediaFiles.map((file) => (
+                        <tr key={file.filename} className="hover:bg-muted/50">
+                          <td className="px-4 py-3 text-sm text-foreground max-w-xs truncate">
+                            <a href={file.url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
+                              {file.originalName || file.filename}
+                            </a>
+                            <div className="text-xs text-muted-foreground truncate">{file.filename}</div>
+                          </td>
+                          <td className="px-4 py-3 text-sm text-muted-foreground whitespace-nowrap">
+                            {file.size >= 1024 * 1024
+                              ? `${(file.size / 1024 / 1024).toFixed(2)} MB`
+                              : `${Math.max(1, Math.round(file.size / 1024))} KB`}
+                          </td>
+                          <td className="px-4 py-3 text-sm text-muted-foreground whitespace-nowrap">
+                            {file.uploadedAt ? new Date(file.uploadedAt).toLocaleString() : '-'}
+                          </td>
+                          <td className="px-4 py-3 text-right text-sm whitespace-nowrap space-x-3">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(file.url);
+                                showSuccess('已复制文件链接');
+                              }}
+                              className="text-primary hover:underline"
+                            >
+                              复制链接
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteMedia(file.filename)}
+                              className="text-destructive hover:underline"
+                            >
+                              删除
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {mediaTruncated && mediaCursor && (
+                  <div className="flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() => loadMediaFiles(mediaCursor)}
+                      disabled={mediaLoading}
+                      className="px-4 py-2 text-sm border border-border rounded-lg bg-card text-foreground hover:bg-muted disabled:opacity-50"
+                    >
+                      加载更多
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
           </div>
         );
 
@@ -816,6 +1079,30 @@ export function AdminPage() {
                     ))}
                   </div>
                 </div>
+                {/* 邮件汇总异常队列 */}
+                <div>
+                  <div className="flex items-center justify-between mb-3">
+                    <h3 className="text-lg font-medium text-foreground">邮件汇总失败队列</h3>
+                    <button type="button" onClick={loadDigestQueue} disabled={digestLoading} className="text-xs px-3 py-1 border border-border rounded-md bg-card text-foreground hover:bg-muted disabled:opacity-50">
+                      {digestLoading ? '刷新中...' : '刷新'}
+                    </button>
+                  </div>
+                  {digestQueue.length === 0 ? (
+                    <div className="p-4 rounded-lg border border-border bg-muted/40 text-sm text-muted-foreground">暂无失败的邮件汇总任务</div>
+                  ) : (
+                    <div className="space-y-2">
+                      {digestQueue.map((item) => (
+                        <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg border border-border bg-card">
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm font-medium text-foreground truncate">{item.notification_title || `通知 #${item.notification_id}`} · {item.digest_type}</div>
+                            <div className="text-xs text-muted-foreground mt-0.5">用户：{item.username || item.user_id} ({item.email || '无邮箱'}) · 重试 {item.retry_count} 次 · 原因：{item.error_message || '未知'}</div>
+                          </div>
+                          <button type="button" onClick={() => handleRetryDigest(item.id)} className="px-3 py-1 text-xs rounded-md bg-primary text-primary-foreground hover:opacity-90 flex-shrink-0">重置重试</button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             ) : (
               <div className="text-center py-8">
@@ -862,7 +1149,7 @@ export function AdminPage() {
         
         {/* 导航标签页 */}
         <div className="border-b border-border">
-          <nav className="flex space-x-8">
+          <nav className="flex space-x-6 sm:space-x-8 overflow-x-auto whitespace-nowrap">
             {
               [
                 { id: 'posts' as AdminTab, label: '文章管理' },
@@ -871,6 +1158,7 @@ export function AdminPage() {
                 { id: 'columns' as AdminTab, label: '专栏管理' },
                 { id: 'comments' as AdminTab, label: '评论管理' },
                 { id: 'users' as AdminTab, label: '用户管理' },
+                { id: 'media' as AdminTab, label: '媒体管理' },
                 { id: 'analytics' as AdminTab, label: '数据分析' }
               ].map((tab) => (
                 <button

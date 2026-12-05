@@ -49,7 +49,7 @@ function createMockDb(options: MockOptions = {}) {
           if (/ORDER BY p\.published_at DESC/.test(sql)) {
             return { results: options.feedRows ?? [] };
           }
-          if (/SELECT \* FROM posts ORDER BY id/.test(sql)) {
+          if (/FROM posts\s+ORDER BY id/.test(sql)) {
             return { results: options.exportRows?.posts ?? [] };
           }
           if (/FROM post_tags/.test(sql)) {

@@ -117,39 +117,44 @@ export function HomeSidebar({
               {visibleCategories.map((category) => (
                 <div
                   key={category.id}
-                  className={`group w-full flex items-center justify-between px-3 py-2 rounded-lg transition-all duration-150 cursor-pointer ${
+                  className={`group w-full flex items-center justify-between rounded-lg transition-all duration-150 ${
                     selectedCategory === category.slug
                       ? 'bg-gradient-to-r from-primary-500 to-primary-700 text-white shadow-sm'
                       : 'bg-muted/50 hover:bg-muted text-foreground'
                   }`}
-                  onClick={() => onCategoryClick(category.slug)}
                 >
-                  <span className="flex items-center gap-2 text-sm font-medium truncate">
-                    {category.icon && <span>{category.icon}</span>}
-                    {category.name}
-                  </span>
-                  <div className="flex items-center gap-1 flex-shrink-0">
-                    <span className={`text-xs px-1.5 py-0.5 rounded ${
+                  <button
+                    type="button"
+                    onClick={() => onCategoryClick(category.slug)}
+                    className="flex-1 min-w-0 flex items-center justify-between px-3 py-2 text-left"
+                  >
+                    <span className="flex items-center gap-2 text-sm font-medium truncate">
+                      {category.icon && <span>{category.icon}</span>}
+                      {category.name}
+                    </span>
+                    <span className={`text-xs px-1.5 py-0.5 rounded ml-2 flex-shrink-0 ${
                       selectedCategory === category.slug
                         ? 'bg-card/20'
                         : 'bg-muted'
                     }`}>
                       {category.postCount}
                     </span>
-                    <button
-                      onClick={(e) => handleCategoryNavigate(e, category.slug)}
-                      className={`p-1 rounded transition-all opacity-0 group-hover:opacity-100 ${
-                        selectedCategory === category.slug
-                          ? 'hover:bg-card/20 text-white'
-                          : 'hover:bg-muted text-muted-foreground'
-                      }`}
-                      title="查看分类详情"
-                    >
-                      <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-                      </svg>
-                    </button>
-                  </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => handleCategoryNavigate(e, category.slug)}
+                    className={`mr-2 p-1 rounded transition-all opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 flex-shrink-0 ${
+                      selectedCategory === category.slug
+                        ? 'hover:bg-card/20 text-white'
+                        : 'hover:bg-muted text-muted-foreground'
+                    }`}
+                    title="查看分类详情"
+                    aria-label={`查看 ${category.name} 分类详情`}
+                  >
+                    <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                    </svg>
+                  </button>
                 </div>
               ))}
             </div>
@@ -211,38 +216,45 @@ export function HomeSidebar({
               {visibleColumns.map((column) => (
                 <div
                   key={column.id}
-                  className={`group w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-all duration-150 cursor-pointer ${
+                  className={`group w-full flex items-center rounded-lg transition-all duration-150 ${
                     selectedColumn === column.slug
                       ? 'bg-gradient-to-r from-primary-500 to-primary-700 text-white shadow-sm'
                       : 'bg-muted/50 hover:bg-muted text-foreground'
                   }`}
-                  onClick={() => onColumnClick(column.slug)}
                 >
-                  <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-white text-xs font-bold flex-shrink-0 ${
-                    selectedColumn === column.slug
-                      ? 'bg-card/20'
-                      : 'bg-gradient-to-br from-purple-500 to-indigo-600' // THEME-OK: 专栏头像装饰渐变
-                  }`}>
-                    {column.name.slice(0, 2)}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="font-medium text-sm truncate">{column.name}</div>
-                    <div className={`text-xs ${
-                      selectedColumn === column.slug
-                        ? 'text-white/70'
-                        : 'text-muted-foreground'
-                    }`}>
-                      {column.postCount} 篇
-                    </div>
-                  </div>
                   <button
+                    type="button"
+                    onClick={() => onColumnClick(column.slug)}
+                    className="flex-1 min-w-0 flex items-center gap-2.5 px-3 py-2 text-left"
+                  >
+                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-white text-xs font-bold flex-shrink-0 ${
+                      selectedColumn === column.slug
+                        ? 'bg-card/20'
+                        : 'bg-gradient-to-br from-purple-500 to-indigo-600' // THEME-OK: 专栏头像装饰渐变
+                    }`}>
+                      {column.name.slice(0, 2)}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="font-medium text-sm truncate">{column.name}</div>
+                      <div className={`text-xs ${
+                        selectedColumn === column.slug
+                          ? 'text-white/70'
+                          : 'text-muted-foreground'
+                      }`}>
+                        {column.postCount} 篇
+                      </div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
                     onClick={(e) => handleColumnNavigate(e, column.slug)}
-                    className={`p-1 rounded transition-all opacity-0 group-hover:opacity-100 flex-shrink-0 ${
+                    className={`mr-2 p-1 rounded transition-all opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 flex-shrink-0 ${
                       selectedColumn === column.slug
                         ? 'hover:bg-card/20 text-white'
                         : 'hover:bg-muted text-muted-foreground'
                     }`}
                     title="查看专栏详情"
+                    aria-label={`查看 ${column.name} 专栏详情`}
                   >
                     <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
@@ -312,21 +324,17 @@ export function HomeSidebar({
                     className={`px-2.5 py-1 rounded-full text-xs font-medium transition-all duration-150 ${
                       selectedTag === tag.slug
                         ? 'shadow-sm scale-105 text-white'
-                        : 'hover:scale-105 text-foreground'
-                    }`}
-                    style={{
-                      backgroundColor: selectedTag === tag.slug
-                        ? tag.color || '#6B7280'
                         : selectedTag
-                          ? 'rgb(243 244 246)'
-                          : tag.color
-                            ? `${tag.color}20`
-                            : 'rgb(243 244 246)',
-                      borderWidth: '1px',
-                      borderColor: selectedTag === tag.slug
-                        ? 'transparent'
-                        : tag.color || '#E5E7EB'
-                    }}
+                        ? 'opacity-50 hover:opacity-100 bg-muted text-foreground border border-border'
+                        : 'hover:scale-105 text-foreground bg-muted border border-border'
+                    }`}
+                    style={
+                      selectedTag === tag.slug
+                        ? { backgroundColor: tag.color || '#6B7280', borderColor: 'transparent' }
+                        : !selectedTag && tag.color
+                          ? { backgroundColor: `${tag.color}20`, borderColor: tag.color }
+                          : undefined
+                    }
                   >
                     #{tag.name}
                     <span className="ml-0.5 text-xs opacity-70">
@@ -335,7 +343,7 @@ export function HomeSidebar({
                   </button>
                   <button
                     onClick={(e) => handleTagNavigate(e, tag.slug)}
-                    className="absolute -top-0.5 -right-0.5 p-0.5 rounded-full bg-card shadow-sm opacity-0 group-hover:opacity-100 transition-all hover:bg-muted z-10"
+                    className="absolute -top-0.5 -right-0.5 p-1 rounded-full bg-card shadow-sm opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-all hover:bg-muted z-10"
                     title="查看标签详情"
                   >
                     <svg className="w-2.5 h-2.5 text-muted-foreground" fill="none" stroke="currentColor" viewBox="0 0 24 24">

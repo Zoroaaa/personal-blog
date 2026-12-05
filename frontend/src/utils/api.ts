@@ -467,12 +467,12 @@ export const api = {
   /**
    * 获取文章列表
    */
-  getPosts: (params?: PostQueryParams) => {
+  getPosts: (params?: PostQueryParams, signal?: AbortSignal) => {
     const query = params ? '?' + new URLSearchParams(params as any).toString() : '';
     return apiRequest<{ 
       posts: PostListItem[]; 
       pagination: { page: number; limit: number; total: number; totalPages: number } 
-    }>(`/posts${query}`);
+    }>(`/posts${query}`, { signal });
   },
 
   /**
@@ -481,7 +481,7 @@ export const api = {
    * 首屏用它替代 5 个独立请求（配合 useSiteConfig 的 config 请求，首页共 2 个请求）；
    * 翻页 / 切换筛选仍走 getPosts，避免重复拉取低频变化的筛选元数据。
    */
-  getHome: (params?: PostQueryParams) => {
+  getHome: (params?: PostQueryParams, signal?: AbortSignal) => {
     const query = params ? '?' + new URLSearchParams(params as any).toString() : '';
     return apiRequest<{
       posts: PostListItem[];
@@ -492,7 +492,7 @@ export const api = {
       hotPosts: PostListItem[];
       /** 辅助数据（categories/columns/tags/hotPosts）中降级为空的块，用于提示一次 */
       degraded?: string[];
-    }>(`/home${query}`);
+    }>(`/home${query}`, { signal });
   },
   
   /**
@@ -570,6 +570,39 @@ export const api = {
   /**
    * 查询定时发布（作者/管理员）
    */
+  getTrashedPosts: (params?: { page?: string; limit?: string }) => {
+    const query = params ? '?' + new URLSearchParams(params as any).toString() : '';
+    return apiRequest<{
+      posts: any[];
+      pagination: { page: number; limit: number; total: number; totalPages: number };
+    }>(`/posts/trash${query}`);
+  },
+
+  restorePost: (id: number) =>
+    apiRequest<{ restored: boolean }>(`/posts/${id}/restore`, {
+      method: 'POST',
+    }),
+
+  getPostRevisions: (postId: number) =>
+    apiRequest<{
+      revisions: Array<{
+        id: number;
+        post_id: number;
+        title: string;
+        summary: string | null;
+        edited_by: number | null;
+        created_at: string;
+        editor_username?: string | null;
+        editor_display_name?: string | null;
+      }>;
+    }>(`/posts/${postId}/revisions`),
+
+  restorePostRevision: (postId: number, revisionId: number) =>
+    apiRequest<{ title: string; content: string; summary: string | null }>(
+      `/posts/${postId}/revisions/${revisionId}/restore`,
+      { method: 'POST' }
+    ),
+
   getPostSchedule: (id: number) =>
     apiRequest<{ scheduledPublishAt: string | null }>(`/posts/${id}/schedule`),
 
@@ -1051,6 +1084,24 @@ export const api = {
   /**
    * 获取评论管理列表
    */
+  listUploadedFiles: (params?: { prefix?: string; cursor?: string; limit?: string }) => {
+    const query = params ? '?' + new URLSearchParams(params as any).toString() : '';
+    return apiRequest<{
+      files: Array<{
+        filename: string;
+        url: string;
+        size: number;
+        etag?: string;
+        uploadedAt?: string;
+        contentType?: string;
+        uploadedBy?: string;
+        originalName?: string;
+      }>;
+      truncated: boolean;
+      cursor: string | null;
+    }>(`/upload/list${query}`);
+  },
+
   getAdminComments: (params?: {
     page?: string;
     limit?: string;
@@ -1116,6 +1167,26 @@ export const api = {
   /**
    * 获取系统统计数据
    */
+  getDigestQueueFailures: () =>
+    apiRequest<{
+      items: Array<{
+        id: number;
+        user_id: number;
+        digest_type: string;
+        scheduled_at: string;
+        retry_count: number;
+        error_message: string | null;
+        username?: string | null;
+        email?: string | null;
+        notification_title?: string | null;
+      }>;
+    }>('/admin/digest-queue'),
+
+  retryDigestQueueItem: (id: number) =>
+    apiRequest<{ retried: boolean }>(`/admin/digest-queue/${id}/retry`, {
+      method: 'POST',
+    }),
+
   getAnalytics: () =>
     apiRequest<{
       totalPosts: number;

@@ -34,6 +34,8 @@ export function useHomeData() {
 
   // 首屏聚合是否成功过：决定错误态重试时跑聚合还是只刷列表
   const homeLoadedRef = useRef(false);
+  const postsAbortRef = useRef<AbortController | null>(null);
+  const homeAbortRef = useRef<AbortController | null>(null);
 
   const postsPerPage = config.posts_per_page || 10;
 
@@ -82,11 +84,15 @@ export function useHomeData() {
   }, [page, postsPerPage, selectedCategory, selectedColumn, selectedTag, sortBy]);
 
   const loadPosts = useCallback(async () => {
+    postsAbortRef.current?.abort();
+    const controller = new AbortController();
+    postsAbortRef.current = controller;
+
     try {
       setLoading(true);
       setError(null);
 
-      const response = await api.getPosts(buildListParams());
+      const response = await api.getPosts(buildListParams(), controller.signal);
 
       if (response.success && response.data) {
         const transformedPosts = transformPostList(response.data.posts || []);
@@ -99,10 +105,13 @@ export function useHomeData() {
         throw new Error(response.error || '获取文章列表失败');
       }
     } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
       console.error('Failed to load posts:', error);
       setError(getUserErrorMessage(error, '加载文章列表失败，请稍后重试'));
     } finally {
-      setLoading(false);
+      if (postsAbortRef.current === controller) {
+        setLoading(false);
+      }
     }
   }, [buildListParams]);
 
@@ -113,6 +122,10 @@ export function useHomeData() {
    * 文章流与筛选交互不受影响；只有文章列表失败才进入整页错误态。
    */
   const loadHome = useCallback(async () => {
+    homeAbortRef.current?.abort();
+    const controller = new AbortController();
+    homeAbortRef.current = controller;
+
     try {
       setLoading(true);
       setError(null);
@@ -121,7 +134,7 @@ export function useHomeData() {
       setColumnsLoading(true);
       setTagsLoading(true);
 
-      const response = await api.getHome(buildListParams());
+      const response = await api.getHome(buildListParams(), controller.signal);
 
       if (response.success && response.data) {
         setPosts(transformPostList(response.data.posts || []));
@@ -140,13 +153,16 @@ export function useHomeData() {
         throw new Error(response.error || '获取首页数据失败');
       }
     } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
       console.error('Failed to load home data:', error);
       setError(getUserErrorMessage(error, '加载首页数据失败，请稍后重试'));
     } finally {
-      setLoading(false);
-      setCategoriesLoading(false);
-      setColumnsLoading(false);
-      setTagsLoading(false);
+      if (homeAbortRef.current === controller) {
+        setLoading(false);
+        setCategoriesLoading(false);
+        setColumnsLoading(false);
+        setTagsLoading(false);
+      }
     }
   }, [buildListParams]);
 

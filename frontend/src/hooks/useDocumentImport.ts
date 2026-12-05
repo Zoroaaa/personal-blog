@@ -13,6 +13,8 @@
 import { useState, useCallback, useRef } from 'react';
 import { api } from '../utils/api';
 import { parseDocument, isSupportedDocument } from '../utils/documentParser';
+import { useToast } from '../components/Toast';
+import { useConfirm } from '../components/common/ConfirmDialog';
 
 interface UseDocumentImportOptions {
   title: string;
@@ -64,6 +66,8 @@ export function useDocumentImport({
   const [importing, setImporting] = useState(false);
   const [importProgress, setImportProgress] = useState('');
   const dropZoneRef = useRef<HTMLDivElement>(null);
+  const { showSuccess } = useToast();
+  const confirm = useConfirm();
 
   // 拖拽计数器，解决拖拽子元素时频繁触发 dragleave 的问题
   const dragCounterRef = useRef(0);
@@ -82,7 +86,10 @@ export function useDocumentImport({
       const parsed = await parseDocument(file);
 
       if (parsed.title && title && title !== parsed.title) {
-        const shouldUpdateTitle = window.confirm(`检测到文档标题 "${parsed.title}"，是否更新标题？`);
+        const shouldUpdateTitle = await confirm({
+          title: '替换标题',
+          message: `检测到文档标题 "${parsed.title}"，是否更新标题？`,
+        });
         if (shouldUpdateTitle) {
           setTitle(parsed.title);
         }
@@ -126,9 +133,9 @@ export function useDocumentImport({
           finalContent = replaceImagePlaceholders(finalContent, uploadedImages);
         }
 
-        alert(`成功导入文档，并上传 ${uploadedImages.length}/${parsed.images.length} 张图片`);
+        showSuccess(`成功导入文档，并上传 ${uploadedImages.length}/${parsed.images.length} 张图片`);
       } else {
-        alert('文档导入成功！');
+        showSuccess('文档导入成功！');
       }
 
       setContent(finalContent);

@@ -53,6 +53,7 @@ export async function processDigestQueue(
       JOIN notifications n ON eq.notification_id = n.id
       WHERE eq.digest_type = ? 
         AND eq.is_sent = 0 
+        AND COALESCE(eq.retry_count, 0) < 3
         AND eq.scheduled_at <= ?
         AND n.deleted_at IS NULL
       ORDER BY eq.user_id, n.created_at DESC
@@ -88,13 +89,31 @@ export async function processDigestQueue(
     let processed = 0;
     let failed = 0;
 
+    // 批量查询活跃且未软删用户，避免循环内 N+1 查询
+    const userIds = Array.from(userGroups.keys());
+    const userPlaceholders = userIds.map(() => '?').join(',');
+    const { results: userRows } = await db.prepare(
+      `SELECT id, display_name, email FROM users WHERE id IN (${userPlaceholders}) AND deleted_at IS NULL AND status = 'active'`
+    ).bind(...userIds).all();
+    const userMap = new Map<number, { display_name: string; email: string }>();
+    for (const row of (userRows || []) as Array<{ id: number; display_name: string; email: string }>) {
+      userMap.set(row.id, { display_name: row.display_name, email: row.email });
+    }
+
+    const markQueueFailed = async (queueIds: number[], message: string) => {
+      const placeholders = queueIds.map(() => '?').join(',');
+      await db.prepare(
+        `UPDATE email_digest_queue SET retry_count = COALESCE(retry_count, 0) + 1, error_message = ? WHERE id IN (${placeholders})`
+      ).bind(message, ...queueIds).run();
+    };
+
     for (const [userId, notifications] of userGroups) {
+      const queueIds = queueItemMap.get(userId)!;
       try {
-        const user = await db.prepare(
-          'SELECT display_name, email FROM users WHERE id = ?'
-        ).bind(userId).first() as { display_name: string; email: string } | null;
+        const user = userMap.get(userId);
 
         if (!user || !user.email) {
+          await markQueueFailed(queueIds, 'User inactive, deleted, or missing email');
           failed += notifications.length;
           continue;
         }
@@ -110,7 +129,6 @@ export async function processDigestQueue(
         );
 
         if (sent) {
-          const queueIds = queueItemMap.get(userId)!;
           const placeholders = queueIds.map(() => '?').join(',');
           await db.prepare(
             `UPDATE email_digest_queue SET is_sent = 1, sent_at = CURRENT_TIMESTAMP WHERE id IN (${placeholders})`
@@ -124,10 +142,12 @@ export async function processDigestQueue(
 
           processed += notifications.length;
         } else {
+          await markQueueFailed(queueIds, 'Digest email delivery returned false');
           failed += notifications.length;
         }
       } catch (error) {
         logger.error(`Failed to send digest to user ${userId}:`, error);
+        await markQueueFailed(queueIds, error instanceof Error ? error.message : 'Unknown error').catch(() => {});
         failed += notifications.length;
       }
     }

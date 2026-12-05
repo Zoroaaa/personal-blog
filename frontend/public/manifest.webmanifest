@@ -1,0 +1,10 @@
+{
+  "name": "Personal Blog",
+  "short_name": "Blog",
+  "description": "个人博客系统 — 技术探索与生活思考",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#3B82F6",
+  "lang": "zh-CN"
+}

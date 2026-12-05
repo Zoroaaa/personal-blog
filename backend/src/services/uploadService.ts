@@ -25,6 +25,7 @@ export interface UploadResult {
   data?: {
     url?: string;
     filename?: string;
+    originalName?: string;
     size?: number;
     type?: string;
     uploadedAt?: string;
@@ -221,7 +222,8 @@ export class UploadService {
       success: true,
       data: {
         url,
-        filename: file.name,
+        filename,
+        originalName: file.name,
         size: file.size,
         type: file.type,
         uploadedAt: new Date().toISOString()
@@ -250,7 +252,8 @@ export class UploadService {
       }
 
       const uploadedBy = object.customMetadata?.uploadedBy;
-      if (uploadedBy && uploadedBy !== userId.toString() && userRole !== 'admin') {
+      // 缺少 uploadedBy 元数据的历史/系统文件仅允许管理员删除
+      if (userRole !== 'admin' && (!uploadedBy || uploadedBy !== userId.toString())) {
         return {
           success: false,
           message: 'You do not have permission to delete this file',
@@ -302,6 +305,47 @@ export class UploadService {
         uploadedAt: object.customMetadata?.uploadedAt,
         uploadedBy: object.customMetadata?.uploadedBy,
         etag: object.etag
+      }
+    };
+  }
+
+  static async listFiles(
+    storage: any,
+    storageUrl: string,
+    options: { prefix?: string; cursor?: string; limit?: number }
+  ): Promise<{ success: boolean; data?: any; message?: string; statusCode?: 200 | 500 | 503 }> {
+    if (!storage) {
+      return {
+        success: false,
+        message: 'Storage binding is unavailable',
+        statusCode: 503
+      };
+    }
+
+    const limit = Math.min(100, Math.max(1, options.limit || 50));
+    const listed = await storage.list({
+      prefix: options.prefix || undefined,
+      cursor: options.cursor || undefined,
+      limit,
+    });
+
+    const files = (listed?.objects || []).map((obj: any) => ({
+      filename: obj.key,
+      url: `${storageUrl}/${String(obj.key).split('/').map(encodeURIComponent).join('/')}`,
+      size: obj.size,
+      etag: obj.etag,
+      uploadedAt: obj.uploaded instanceof Date ? obj.uploaded.toISOString() : obj.uploaded,
+      contentType: obj.httpMetadata?.contentType,
+      uploadedBy: obj.customMetadata?.uploadedBy,
+      originalName: obj.customMetadata?.originalName,
+    }));
+
+    return {
+      success: true,
+      data: {
+        files,
+        truncated: Boolean(listed?.truncated),
+        cursor: listed?.cursor || null,
       }
     };
   }

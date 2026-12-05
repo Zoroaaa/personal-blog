@@ -20,6 +20,7 @@ import { useSiteConfig } from '../hooks/useSiteConfig';
 import { transformPostList } from '../utils/apiTransformer';
 import { highlightText } from '../utils/highlight';
 import { EmptyState } from '../components/common/AsyncState';
+import { SEO } from '../components/SEO';
 import type { PostListItem } from '../types';
 
 // ============= 常量 =============
@@ -211,6 +212,7 @@ export function SearchPage() {
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-12">
+      <SEO title={query ? `搜索: ${query}` : '搜索文章'} description={`站内文章搜索${query ? `：${query}` : ''}`} noindex />
       {/* 页内搜索框：无需回到顶部即可修改关键词 */}
       <form onSubmit={(e) => { e.preventDefault(); submitSearch(inputValue); }} className="mb-6">
         <div className="flex gap-2">
@@ -338,7 +340,7 @@ export function SearchPage() {
                     <div className="flex items-center text-sm text-muted-foreground flex-wrap gap-x-4 gap-y-1">
                       <span className="flex items-center">
                         {post.authorAvatar ? (
-                          <img src={post.authorAvatar} alt={post.authorName} className="w-5 h-5 rounded-full mr-1" />
+                          <img src={post.authorAvatar} alt={post.authorName} loading="lazy" className="w-5 h-5 rounded-full mr-1" />
                         ) : (
                           <div className="w-5 h-5 rounded-full bg-border mr-1" />
                         )}

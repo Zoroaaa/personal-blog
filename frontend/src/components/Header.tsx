@@ -14,7 +14,7 @@
  * @created 2024-01-01
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../stores/authStore';
 import { useSiteConfig } from '../hooks/useSiteConfig';
@@ -29,8 +29,50 @@ export function Header() {
   const { config } = useSiteConfig();
   const { unreadCount: messageUnreadCount } = useMessageUnread(!!user);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const userMenuRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [searchQuery, setSearchQuery] = useState('');
+
+  // 全局 Cmd/Ctrl + K 快捷搜索
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        if (searchInputRef.current && searchInputRef.current.offsetParent !== null) {
+          searchInputRef.current.focus();
+          searchInputRef.current.select();
+        } else {
+          navigate('/search');
+        }
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [navigate]);
   const [scrolled, setScrolled] = useState(false);
+
+  useEffect(() => {
+    if (!userMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
+        setUserMenuOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setUserMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [userMenuOpen]);
+
+  useEffect(() => {
+    setUserMenuOpen(false);
+  }, [location.pathname, location.search]);
 
   // 监听滚动
   useEffect(() => {
@@ -68,7 +110,7 @@ export function Header() {
     if (location.pathname === path) {
       e.preventDefault();
       if (path === '/') {
-        window.location.reload();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
       } else {
         navigate('/');
       }
@@ -151,10 +193,11 @@ export function Header() {
               <form onSubmit={handleSearch} className="hidden lg:block">
                 <div className="relative">
                   <input
+                    ref={searchInputRef}
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="搜索文章..."
+                    placeholder="搜索文章 (Ctrl+K)"
                     className="w-48 xl:w-64 pl-10 pr-4 py-2 text-sm bg-muted border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all"
                   />
                   <svg 
@@ -193,15 +236,31 @@ export function Header() {
               </button>
             )}
 
+            {/* 移动端快捷搜索按钮 */}
+            <Link
+              to="/search"
+              className="md:hidden p-2 rounded-md text-foreground hover:bg-accent transition-colors"
+              aria-label="搜索文章"
+            >
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+              </svg>
+            </Link>
+
             {/* 用户菜单 */}
             {user ? (
-              <div className="relative group">
+              <div className="relative group" ref={userMenuRef}>
                 <button 
+                  type="button"
+                  onClick={() => setUserMenuOpen((prev) => !prev)}
+                  aria-expanded={userMenuOpen}
+                  aria-haspopup="menu"
                   className="flex items-center space-x-2 px-3 py-2 rounded-md hover:bg-accent transition-colors"
                 >
                   <img 
                     src={user.avatarUrl || '/default-avatar.png'}
                     alt={user.displayName}
+                    loading="lazy"
                     className="w-8 h-8 rounded-full border-2 border-primary"
                   />
                   <span className="hidden sm:block text-sm font-medium text-foreground">
@@ -212,8 +271,12 @@ export function Header() {
                   </svg>
                 </button>
 
-                {/* 下拉菜单 */}
-                <div className="absolute right-0 mt-2 w-48 bg-card border border-border rounded-lg shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all">
+                {/* 下拉菜单：支持点击/键盘展开与桌面端 hover */}
+                <div className={`absolute right-0 mt-2 w-48 bg-card border border-border rounded-lg shadow-lg transition-all z-50 ${
+                  userMenuOpen
+                    ? 'opacity-100 visible'
+                    : 'opacity-0 invisible group-hover:opacity-100 group-hover:visible'
+                }`}>
                   <div className="py-1">
                     <Link
                       to="/profile"
@@ -356,10 +419,11 @@ export function Header() {
               {config.feature_search && (
                 <form onSubmit={handleSearch} className="px-4 py-2">
                   <input
+                    ref={searchInputRef}
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="搜索文章..."
+                    placeholder="搜索文章 (Ctrl+K)"
                     className="w-full px-4 py-2 text-sm bg-muted border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
                   />
                 </form>

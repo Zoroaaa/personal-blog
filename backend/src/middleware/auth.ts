@@ -25,7 +25,13 @@ import { verifyToken, JWTPayload, TokenPayload, asSecret, asJWTToken } from '../
 type AppContext = Context<{ Bindings: Env; Variables: Variables }>;
 
 function isUserPayload(payload: TokenPayload): payload is JWTPayload {
-  return 'userId' in payload && 'username' in payload && 'role' in payload;
+  // 必须显式为 access token（或未带 type 的历史兼容载荷），防止 7 天 refresh token 被当成 access token 使用
+  return (
+    'userId' in payload &&
+    'username' in payload &&
+    'role' in payload &&
+    (!('type' in payload) || payload.type === 'access')
+  );
 }
 
 export async function requireAuth(c: AppContext, next: Next) {
@@ -58,6 +64,15 @@ export async function requireAuth(c: AppContext, next: Next) {
       ), 401);
     }
 
+    // 检查管理员禁用/软删后写入的即时吊销标记，避免旧 Access Token 在过期前继续生效
+    const userDisabled = c.env.CACHE ? await c.env.CACHE.get(`user:disabled:${payload.userId}`) : null;
+    if (userDisabled) {
+      return c.json(errorResponse(
+        'Account disabled',
+        'Your account has been suspended or deleted.'
+      ), 401);
+    }
+
     c.set('user', payload);
 
     await next();
@@ -68,7 +83,8 @@ export async function requireAuth(c: AppContext, next: Next) {
     if (error instanceof TokenExpiredError) {
       return c.json(errorResponse(
         'Token expired',
-        'Your session has expired. Please login again.'
+        'Your session has expired. Please login again.',
+        'TOKEN_EXPIRED'
       ), 401);
     }
 

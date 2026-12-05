@@ -66,10 +66,14 @@ export class SeoService {
     }
     const row = await db
       .prepare(
-        `SELECT slug, title, summary, content, cover_image, visibility, created_at, updated_at
-         FROM posts
-         WHERE slug = ? AND status = 'published' AND deleted_at IS NULL
-           AND visibility IN ('public', 'password')`
+        `SELECT p.slug, p.title, p.summary, p.content, p.cover_image, p.visibility, p.created_at, p.updated_at
+         FROM posts p
+         LEFT JOIN users u ON p.author_id = u.id
+         LEFT JOIN columns col ON p.column_id = col.id
+         WHERE p.slug = ? AND p.status = 'published' AND p.deleted_at IS NULL
+           AND p.visibility IN ('public', 'password')
+           AND (u.id IS NULL OR u.deleted_at IS NULL)
+           AND (col.id IS NULL OR col.status = 'active')`
       )
       .bind(slug)
       .first() as RawRow | null;
@@ -134,23 +138,45 @@ export class SeoService {
       .join('');
   }
 
-  /** 生成站点地图（首页 + 静态页 + 公开文章，上限 5000 条） */
+  /** 生成站点地图（首页 + 静态页 + 分类/标签/专栏 + 公开文章，上限 5000 条） */
   static async buildSitemapXml(db: any, baseUrl: string): Promise<string> {
-    const { results } = await db
-      .prepare(
-        `SELECT slug, updated_at FROM posts
-         WHERE status = 'published' AND deleted_at IS NULL AND visibility = 'public'
-         ORDER BY COALESCE(updated_at, created_at) DESC
-         LIMIT 5000`
-      )
-      .all();
+    const [postsRes, categoriesRes, tagsRes, columnsRes] = await Promise.all([
+      db
+        .prepare(
+          `SELECT p.slug, p.updated_at FROM posts p
+           LEFT JOIN users u ON p.author_id = u.id
+           LEFT JOIN columns col ON p.column_id = col.id
+           WHERE p.status = 'published' AND p.deleted_at IS NULL AND p.visibility = 'public'
+             AND (u.id IS NULL OR u.deleted_at IS NULL)
+             AND (col.id IS NULL OR col.status = 'active')
+           ORDER BY COALESCE(p.updated_at, p.created_at) DESC
+           LIMIT 5000`
+        )
+        .all(),
+      db.prepare('SELECT slug FROM categories WHERE deleted_at IS NULL LIMIT 500').all(),
+      db.prepare('SELECT slug FROM tags WHERE deleted_at IS NULL LIMIT 500').all(),
+      db.prepare("SELECT slug FROM columns WHERE status = 'active' AND deleted_at IS NULL LIMIT 500").all(),
+    ]);
 
     const urls: string[] = [
       `<url><loc>${baseUrl}/</loc><changefreq>daily</changefreq><priority>1.0</priority></url>`,
+      `<url><loc>${baseUrl}/archive</loc><changefreq>daily</changefreq><priority>0.7</priority></url>`,
       `<url><loc>${baseUrl}/about</loc><priority>0.5</priority></url>`,
     ];
 
-    for (const row of results || []) {
+    for (const row of categoriesRes?.results || []) {
+      urls.push(`<url><loc>${baseUrl}/categories/${encodeURIComponent(row.slug)}</loc><changefreq>weekly</changefreq><priority>0.6</priority></url>`);
+    }
+
+    for (const row of tagsRes?.results || []) {
+      urls.push(`<url><loc>${baseUrl}/tags/${encodeURIComponent(row.slug)}</loc><changefreq>weekly</changefreq><priority>0.6</priority></url>`);
+    }
+
+    for (const row of columnsRes?.results || []) {
+      urls.push(`<url><loc>${baseUrl}/columns/${encodeURIComponent(row.slug)}</loc><changefreq>weekly</changefreq><priority>0.6</priority></url>`);
+    }
+
+    for (const row of postsRes?.results || []) {
       const lastmod = row.updated_at ? `\n  <lastmod>${escapeHtml(String(row.updated_at).slice(0, 10))}</lastmod>` : '';
       urls.push(`<url><loc>${baseUrl}/posts/${encodeURIComponent(row.slug)}</loc>${lastmod}<priority>0.8</priority></url>`);
     }

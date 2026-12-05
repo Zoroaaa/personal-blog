@@ -8,7 +8,7 @@
  * - 用语义化 token，适配亮/暗主题。
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../utils/api';
 import { transformPostList } from '../utils/apiTransformer';
@@ -31,27 +31,26 @@ export function ArchivePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      try {
-        setLoading(true);
-        setError(null);
-        const response = await api.getPosts({ page: 1, limit: ARCHIVE_FETCH_LIMIT });
-        if (response.success && response.data && !cancelled) {
-          setPosts(transformPostList(response.data.posts || []));
-        } else {
-          throw new Error(response.error || '加载归档失败');
-        }
-      } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : '加载归档失败');
-      } finally {
-        if (!cancelled) setLoading(false);
+  const loadArchive = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const response = await api.getPosts({ page: 1, limit: ARCHIVE_FETCH_LIMIT });
+      if (response.success && response.data) {
+        setPosts(transformPostList(response.data.posts || []));
+      } else {
+        throw new Error(response.error || '加载归档失败');
       }
-    };
-    load();
-    return () => { cancelled = true; };
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '加载归档失败');
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    loadArchive();
+  }, [loadArchive]);
 
   // 按年月分组：依赖 publishedAt，缺失时回退 createdAt，再回退「未知时间」
   const groups = useMemo<MonthGroup[]>(() => {
@@ -87,7 +86,7 @@ export function ArchivePage() {
           <LoadingState message="正在整理归档..." />
         ) : error ? (
           <div className="bg-card border border-border rounded-lg">
-            <ErrorState message={error} onRetry={() => window.location.reload()} retryLabel="重新加载" />
+            <ErrorState message={error} onRetry={loadArchive} retryLabel="重新加载" />
           </div>
         ) : groups.length === 0 ? (
           <p className="text-muted-foreground text-center py-16">暂无文章可归档</p>

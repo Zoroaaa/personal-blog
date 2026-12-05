@@ -16,7 +16,7 @@ interface PostHeaderProps {
 export function PostHeader({ post, isAuthenticated, user, onPrivateMessage }: PostHeaderProps) {
   return (
     <>
-      <h1 className="text-4xl font-bold text-foreground mb-4">{post.title}</h1>
+      <h1 className="text-2xl sm:text-3xl lg:text-4xl font-bold text-foreground mb-4 leading-tight">{post.title}</h1>
 
       <div className="flex items-center justify-between flex-wrap gap-4 mb-8">
         <div className="flex items-center text-sm text-muted-foreground space-x-4">
@@ -62,7 +62,9 @@ export function PostHeader({ post, isAuthenticated, user, onPrivateMessage }: Po
         <img
           src={post.coverImage}
           alt={post.title}
-          className="w-full h-96 object-cover rounded-lg mb-8"
+          fetchPriority="high"
+          decoding="async"
+          className="w-full h-48 sm:h-72 lg:h-96 object-cover rounded-lg mb-8"
         />
       )}
     </>

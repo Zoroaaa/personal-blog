@@ -99,9 +99,10 @@ export function SimpleMarkdownPreview({ content, className = '' }: Omit<Markdown
 interface SplitPreviewProps {
   content: string;
   isVisible: boolean;
+  scrollContainerRef?: React.RefObject<HTMLDivElement>;
 }
 
-export function SplitPreview({ content, isVisible }: SplitPreviewProps) {
+export function SplitPreview({ content, isVisible, scrollContainerRef }: SplitPreviewProps) {
   // Hook 必须在任何 early return 之前调用，否则切换可见性会改变 Hook 顺序导致崩溃
   const components = useMemo(() => getMarkdownComponents(), []);
   const rehypePlugins = useMarkdownHighlight(content);
@@ -109,7 +110,7 @@ export function SplitPreview({ content, isVisible }: SplitPreviewProps) {
   if (!isVisible) return null;
 
   return (
-    <div className="h-full overflow-auto bg-card rounded-lg border border-border p-6">
+    <div ref={scrollContainerRef} className="h-full overflow-auto bg-card rounded-lg border border-border p-6">
       {/* 样式来自 src/styles/markdown.css；prose 类无 typography 插件支撑，是无效类 */}
       <div className="max-w-none">
         <ReactMarkdown

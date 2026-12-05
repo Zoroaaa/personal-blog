@@ -22,7 +22,7 @@
 import { Hono } from 'hono';
 import { Env, Variables } from '../types';
 import { successResponse, errorResponse, getStatus } from '../utils/response';
-import { requireAuth } from '../middleware/auth';
+import { requireAuth, requireAdmin } from '../middleware/auth';
 import { rateLimit } from '../middleware/rateLimit';
 import { createLogger } from '../middleware/requestLogger';
 import { UploadService } from '../services/uploadService';
@@ -88,7 +88,30 @@ uploadRoutes.post('/', uploadRateLimit, requireAuth, async (c) => {
   }
 });
 
-uploadRoutes.delete('/:filename', requireAuth, async (c) => {
+uploadRoutes.get('/list', requireAuth, requireAdmin, async (c) => {
+  const logger = createLogger(c);
+
+  try {
+    const storageUrl = c.env.STORAGE_PUBLIC_URL || `${c.env.FRONTEND_URL || new URL(c.req.url).origin}/api/media`;
+    const limit = parseInt(c.req.query('limit') || '50', 10);
+    const result = await UploadService.listFiles(c.env.STORAGE, storageUrl, {
+      prefix: c.req.query('prefix'),
+      cursor: c.req.query('cursor'),
+      limit: Number.isFinite(limit) ? limit : 50,
+    });
+
+    if (!result.success) {
+      return c.json(errorResponse(result.message || 'Error'), getStatus(result.statusCode, 500));
+    }
+
+    return c.json(successResponse(result.data));
+  } catch (error) {
+    logger.error('List files error', error);
+    return c.json(errorResponse('Failed to list files'), 500);
+  }
+});
+
+uploadRoutes.delete('/:filename{.+}', requireAuth, async (c) => {
   const logger = createLogger(c);
 
   try {
@@ -114,7 +137,7 @@ uploadRoutes.delete('/:filename', requireAuth, async (c) => {
   }
 });
 
-uploadRoutes.get('/:filename', requireAuth, async (c) => {
+uploadRoutes.get('/:filename{.+}', requireAuth, async (c) => {
   const logger = createLogger(c);
 
   try {

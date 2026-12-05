@@ -10,7 +10,7 @@
  * - 尺寸样式用语义色，不破坏主题。
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 
 export const LIGHTBOX_EVENT = 'blog:lightbox';
 
@@ -21,6 +21,8 @@ interface LightboxPayload {
 
 export function ImageLightbox() {
   const [image, setImage] = useState<LightboxPayload | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const onOpen = (event: Event) => {
@@ -39,9 +41,15 @@ export function ImageLightbox() {
     };
   }, []);
 
-  // 打开期间锁定背景滚动，关闭后恢复
+  // 打开期间锁定背景滚动并管理焦点，关闭后恢复
   useEffect(() => {
-    if (!image) return;
+    if (!image) {
+      previousFocusRef.current?.focus();
+      previousFocusRef.current = null;
+      return;
+    }
+    previousFocusRef.current = document.activeElement as HTMLElement | null;
+    closeButtonRef.current?.focus();
     const previous = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => { document.body.style.overflow = previous; };
@@ -66,6 +74,7 @@ export function ImageLightbox() {
         {image.alt && <p className="text-center text-sm text-background mt-3">{image.alt}</p>}
       </div>
       <button
+        ref={closeButtonRef}
         onClick={() => setImage(null)}
         className="absolute top-5 right-5 w-10 h-10 rounded-full bg-card/90 text-foreground flex items-center justify-center hover:bg-card transition-colors"
         aria-label="关闭预览"

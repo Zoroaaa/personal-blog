@@ -16,7 +16,10 @@
  * @created 2024-01-01
  */
 
+import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import { api } from '../utils/api';
+import { transformReadingHistoryList } from '../utils/apiTransformer';
 import { useAuthStore } from '../stores/authStore';
 import { useSiteConfig } from '../hooks/useSiteConfig';
 import { useToast } from '../components/Toast';
@@ -80,9 +83,37 @@ export function PostPage() {
     showError,
   });
 
+  // 断点续读提示：仅对已登录用户查询最近阅读记录，命中当前文章且进度在 5%~95% 时提示
+  const [resumePct, setResumePct] = useState<number | null>(null);
+  useEffect(() => {
+    if (!isAuthenticated || !post?.id || requiresPassword) {
+      setResumePct(null);
+      return;
+    }
+    let cancelled = false;
+    api.getReadingHistory({ page: '1', limit: '20' }).then((res) => {
+      if (cancelled || !res.success || !res.data?.items) return;
+      const items = transformReadingHistoryList(res.data.items);
+      const item = items.find((h) => h.postId === post.id);
+      if (item && item.readPercentage >= 5 && item.readPercentage <= 95) {
+        setResumePct(Math.round(item.readPercentage));
+      }
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [isAuthenticated, post?.id, requiresPassword]);
+
+  const handleResumeReading = () => {
+    if (resumePct === null) return;
+    const totalScrollable = document.documentElement.scrollHeight - window.innerHeight;
+    if (totalScrollable > 0) {
+      window.scrollTo({ top: (totalScrollable * resumePct) / 100, behavior: 'smooth' });
+    }
+    setResumePct(null);
+  };
+
   if (loading) {
     return (
-      <div className="max-w-4xl mx-auto px-4 py-12">
+      <div className="max-w-6xl mx-auto px-4 py-10 sm:py-12">
         <div className="text-center">
           <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
           <p className="mt-2 text-muted-foreground">加载中...</p>
@@ -93,7 +124,7 @@ export function PostPage() {
 
   if (error || !post) {
     return (
-      <div className="max-w-4xl mx-auto px-4 py-12">
+      <div className="max-w-6xl mx-auto px-4 py-10 sm:py-12">
         <div className="bg-destructive/10 border border-destructive/20 rounded-lg p-6 text-center">
           <h3 className="text-lg font-medium text-destructive mb-2">
             {error || '文章不存在'}
@@ -136,7 +167,7 @@ export function PostPage() {
         publishedTime={post.publishedAt}
         modifiedTime={post.updatedAt}
       />
-      <div className="max-w-4xl mx-auto px-4 py-12">
+      <div className="max-w-6xl mx-auto px-4 py-10 sm:py-12">
         <Breadcrumbs
           className="mb-6"
           items={[
@@ -147,6 +178,30 @@ export function PostPage() {
           ]}
         />
         <article>
+          {resumePct !== null && (
+            <div className="mb-6 flex items-center justify-between gap-3 px-4 py-2.5 rounded-lg bg-primary/10 border border-primary/20 text-sm">
+              <span className="text-foreground">
+                上次阅读至 <strong className="text-primary">{resumePct}%</strong>
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleResumeReading}
+                  className="px-3 py-1 rounded bg-primary text-primary-foreground text-xs font-medium hover:opacity-90 transition-opacity"
+                >
+                  继续阅读
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setResumePct(null)}
+                  className="text-xs text-muted-foreground hover:text-foreground"
+                  aria-label="关闭续读提示"
+                >
+                  忽略
+                </button>
+              </div>
+            </div>
+          )}
           <PostHeader
             post={post}
             isAuthenticated={isAuthenticated}

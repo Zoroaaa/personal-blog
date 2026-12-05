@@ -126,6 +126,7 @@ export function HomePage() {
           </div>
 
           {/* 主内容区域 - 响应式网格布局 */}
+          <h1 className="sr-only">博客文章列表</h1>
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6">
 
             {/* 左侧: 分类和标签 - 桌面端显示 */}
@@ -192,30 +193,8 @@ export function HomePage() {
           </div>
         </div>
 
-        {/* 添加必要的CSS动画 */}
+        {/* 滚动条微调样式 */}
         <style>{`
-          @keyframes fade-in {
-            from {
-              opacity: 0;
-              transform: translateY(15px);
-            }
-            to {
-              opacity: 1;
-              transform: translateY(0);
-            }
-          }
-
-          .animate-fade-in {
-            animation: fade-in 0.5s ease-out forwards;
-          }
-
-          .line-clamp-2 {
-            display: -webkit-box;
-            -webkit-line-clamp: 2;
-            -webkit-box-orient: vertical;
-            overflow: hidden;
-          }
-
           .scrollbar-thin {
             scrollbar-width: thin;
             scrollbar-color: rgba(156, 163, 175, 0.5) transparent;

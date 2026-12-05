@@ -18,8 +18,9 @@ import {
   safeParseInt
 } from '../utils/validation';
 import { SoftDeleteHelper } from '../utils/softDeleteHelper';
+import { attachTagsToPosts } from '../repositories/postRepository';
 import { CATEGORY_CONSTANTS } from '../config/constants';
-import type { CategoryRow, TagRow, TotalResult, CountResult, TagRowWithPostId } from '../types/database';
+import type { CategoryRow, TagRow, TotalResult, CountResult } from '../types/database';
 
 export interface CategoryCreateRequest {
   name: string;
@@ -155,7 +156,7 @@ export class CategoryService {
     `).bind(
       name,
       slug,
-      description,
+      description || null,
       icon || null,
       color || null,
       displayOrder || 0
@@ -302,36 +303,7 @@ export class CategoryService {
     `).bind(category.id).first() as TotalResult | null;
     const total = countResult?.total || 0;
 
-    const postIds = (results as { id: number }[]).map(p => p.id);
-    let postsWithTags = results;
-
-    if (postIds.length > 0) {
-      const tagsSql = `
-        SELECT pt.post_id, t.id, t.name, t.slug, t.color
-        FROM post_tags pt
-        JOIN tags t ON pt.tag_id = t.id
-        WHERE pt.post_id IN (${postIds.map(() => '?').join(',')})
-      `;
-      const { results: tagResults } = await db.prepare(tagsSql).bind(...postIds).all();
-
-      const tagsByPost = new Map();
-      (tagResults as TagRowWithPostId[]).forEach(tag => {
-        if (!tagsByPost.has(tag.post_id)) {
-          tagsByPost.set(tag.post_id, []);
-        }
-        tagsByPost.get(tag.post_id).push({
-          id: tag.id,
-          name: tag.name,
-          slug: tag.slug,
-          color: tag.color
-        });
-      });
-
-      postsWithTags = (results as { id: number }[]).map(post => ({
-        ...post,
-        tags: tagsByPost.get(post.id) || []
-      }));
-    }
+    const postsWithTags = await attachTagsToPosts(db, (results || []) as { id: number }[]);
 
     return {
       success: true,
@@ -432,7 +404,7 @@ export class TagService {
     const result = await db.prepare(`
       INSERT INTO tags (name, slug, description, color, created_at, updated_at)
       VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-    `).bind(name, slug, description, color || null).run();
+    `).bind(name, slug, description || null, color || null).run();
 
     if (!result.success) {
       return {
@@ -566,36 +538,7 @@ export class TagService {
     `).bind(tag.id).first() as TotalResult | null;
     const total = countResult?.total || 0;
 
-    const postIds = (results as { id: number }[]).map(p => p.id);
-    let postsWithTags = results;
-
-    if (postIds.length > 0) {
-      const tagsSql = `
-        SELECT pt.post_id, t.id, t.name, t.slug, t.color
-        FROM post_tags pt
-        JOIN tags t ON pt.tag_id = t.id
-        WHERE pt.post_id IN (${postIds.map(() => '?').join(',')})
-      `;
-      const { results: tagResults } = await db.prepare(tagsSql).bind(...postIds).all();
-
-      const tagsByPost = new Map();
-      (tagResults as TagRowWithPostId[]).forEach(t => {
-        if (!tagsByPost.has(t.post_id)) {
-          tagsByPost.set(t.post_id, []);
-        }
-        tagsByPost.get(t.post_id).push({
-          id: t.id,
-          name: t.name,
-          slug: t.slug,
-          color: t.color
-        });
-      });
-
-      postsWithTags = (results as { id: number }[]).map(post => ({
-        ...post,
-        tags: tagsByPost.get(post.id) || []
-      }));
-    }
+    const postsWithTags = await attachTagsToPosts(db, (results || []) as { id: number }[]);
 
     return {
       success: true,

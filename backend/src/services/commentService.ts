@@ -153,6 +153,27 @@ export class CommentService {
     let sql, params;
 
     if (postId) {
+      const targetPost = await db.prepare(
+        'SELECT id, status, visibility, author_id FROM posts WHERE id = ? AND deleted_at IS NULL'
+      ).bind(postId).first() as { id: number; status: string; visibility: string; author_id: number } | null;
+
+      if (!targetPost || targetPost.status !== 'published') {
+        return {
+          success: false,
+          message: 'Post not found',
+          statusCode: 404
+        };
+      }
+
+      const isAuthorOrAdmin = currentUser && (currentUser.userId === targetPost.author_id || currentUser.role === 'admin');
+      if (targetPost.visibility === 'private' && !isAuthorOrAdmin) {
+        return {
+          success: false,
+          message: 'You do not have permission to view comments on this post',
+          statusCode: 403
+        };
+      }
+
       sql = `
         SELECT c.*, u.username, u.display_name, u.avatar_url
         FROM comments c
@@ -220,17 +241,22 @@ export class CommentService {
       `).bind(...commentIds).all();
 
       comments = buildCommentTree([...comments, ...(replies as any[])]);
-    } else if (!postId) {
-      for (const comment of comments) {
-        const post = await db.prepare(`
+    } else if (!postId && comments.length > 0) {
+      // 批量查询关联文章，消除个人评论列表中的 N+1 查询
+      const postIds = Array.from(new Set(comments.map((c) => c.post_id).filter(Boolean)));
+      if (postIds.length > 0) {
+        const placeholders = postIds.map(() => '?').join(',');
+        const { results: postRows } = await db.prepare(`
           SELECT p.id, p.title, p.slug, p.cover_image,
                  c.name as category_name, c.slug as category_slug, c.color as category_color
           FROM posts p
           LEFT JOIN categories c ON p.category_id = c.id
-          WHERE p.id = ?
-        `).bind(comment.post_id).first() as { id: number; title: string; slug: string; cover_image: string | null; category_name: string | null; category_slug: string | null; category_color: string | null } | null;
-        if (post) {
-          comment.post = {
+          WHERE p.id IN (${placeholders})
+        `).bind(...postIds).all();
+
+        const postMap = new Map<number, any>();
+        for (const post of (postRows || []) as any[]) {
+          postMap.set(post.id, {
             id: post.id,
             title: post.title,
             slug: post.slug,
@@ -238,7 +264,13 @@ export class CommentService {
             categoryName: post.category_name,
             categorySlug: post.category_slug,
             categoryColor: post.category_color
-          };
+          });
+        }
+        for (const comment of comments) {
+          const post = postMap.get(comment.post_id);
+          if (post) {
+            comment.post = post;
+          }
         }
       }
     }
@@ -318,10 +350,10 @@ export class CommentService {
       };
     }
 
-    // 必须过滤 deleted_at：软删文章不允许再被评论，否则会向已删文章写入评论
+    // 必须过滤 deleted_at 与私密可见性：软删、未发布或私密文章不允许未授权评论
     const post = await db.prepare(
-      'SELECT id, status FROM posts WHERE id = ? AND deleted_at IS NULL'
-    ).bind(postId).first() as { id: number; status: string } | null;
+      'SELECT id, status, visibility, author_id FROM posts WHERE id = ? AND deleted_at IS NULL'
+    ).bind(postId).first() as { id: number; status: string; visibility: string; author_id: number } | null;
 
     if (!post) {
       return {
@@ -343,6 +375,14 @@ export class CommentService {
       return {
         success: false,
         message: 'Comments are not allowed on unpublished posts',
+        statusCode: 403
+      };
+    }
+
+    if (post.visibility === 'private' && post.author_id !== userId && user?.role !== 'admin') {
+      return {
+        success: false,
+        message: '私密文章不允许发表评论',
         statusCode: 403
       };
     }
@@ -687,12 +727,12 @@ export class CommentService {
     if (existing) {
       await db.batch([
         db.prepare('DELETE FROM likes WHERE id = ?').bind(existing.id),
-        db.prepare('UPDATE comments SET like_count = like_count - 1 WHERE id = ?').bind(commentId)
+        db.prepare('UPDATE comments SET like_count = MAX(0, like_count - 1) WHERE id = ?').bind(commentId)
       ]);
       liked = false;
     } else {
       await db.batch([
-        db.prepare('INSERT INTO likes (user_id, comment_id) VALUES (?, ?)').bind(userId, commentId),
+        db.prepare('INSERT OR IGNORE INTO likes (user_id, comment_id) VALUES (?, ?)').bind(userId, commentId),
         db.prepare('UPDATE comments SET like_count = like_count + 1 WHERE id = ?').bind(commentId)
       ]);
       liked = true;

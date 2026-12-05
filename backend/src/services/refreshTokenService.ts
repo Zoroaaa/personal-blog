@@ -94,15 +94,29 @@ export class RefreshTokenService {
       const tokenHash = await this.hashToken(refreshToken);
 
       const storedToken = await db.prepare(`
-        SELECT user_id, expires_at, revoked_at
-        FROM refresh_tokens
-        WHERE token_hash = ?
-      `).bind(tokenHash).first() as { user_id: number; expires_at: string; revoked_at: string | null } | null;
+        SELECT rt.user_id, rt.expires_at, rt.revoked_at, u.status AS user_status, u.deleted_at AS user_deleted_at
+        FROM refresh_tokens rt
+        JOIN users u ON rt.user_id = u.id
+        WHERE rt.token_hash = ?
+      `).bind(tokenHash).first() as {
+        user_id: number;
+        expires_at: string;
+        revoked_at: string | null;
+        user_status: string;
+        user_deleted_at: string | null;
+      } | null;
 
       if (!storedToken) {
         return {
           success: false,
           message: 'refresh token 不存在'
+        };
+      }
+
+      if (storedToken.user_deleted_at || storedToken.user_status !== 'active') {
+        return {
+          success: false,
+          message: '账号已被禁用或注销'
         };
       }
 

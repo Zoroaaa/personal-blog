@@ -18,6 +18,7 @@ import { transformCommentList, transformPostListItem } from '../utils/apiTransfo
 import type { Comment, PostListItem } from '../types';
 import { format } from 'date-fns';
 import { useToast } from '../components/Toast';
+import { useConfirm } from '../components/common/ConfirmDialog';
 
 function formatDate(date: any, formatStr: string = 'yyyy-MM-dd HH:mm'): string {
   if (!date) return '未知时间';
@@ -43,6 +44,7 @@ export function ProfilePage() {
   const { user } = useAuthStore();
   const [searchParams, setSearchParams] = useSearchParams();
   const { showSuccess, showError } = useToast();
+  const confirm = useConfirm();
 
   // 从URL参数获取当前标签页，默认为'comments'
   const getTabFromUrl = (): 'comments' | 'likes' | 'favorites' => {
@@ -68,12 +70,6 @@ export function ProfilePage() {
   const [likesHasMore, setLikesHasMore] = useState(false);
   const [favPage, setFavPage] = useState(1);
   const [favHasMore, setFavHasMore] = useState(false);
-
-  useEffect(() => {
-    if (user) {
-      loadLikedPosts(1, 'replace');
-    }
-  }, [user]);
 
   // 当URL参数变化时，同步更新activeTab状态
   useEffect(() => {
@@ -147,14 +143,16 @@ export function ProfilePage() {
   };
   
   useEffect(() => {
+    if (!user) return;
     if (activeTab === 'comments') loadUserComments();
     else if (activeTab === 'likes') loadLikedPosts();
     else if (activeTab === 'favorites') loadFavoritePosts();
-  }, [activeTab]);
+  }, [activeTab, user]);
   
   // 删除评论
   const handleDeleteComment = async (commentId: number) => {
-    if (!confirm('确定要删除这条评论吗？')) {
+    const confirmed = await confirm({ title: '删除评论', message: '确定要删除这条评论吗？', danger: true });
+    if (!confirmed) {
       return;
     }
     
@@ -223,11 +221,17 @@ export function ProfilePage() {
                       </h4>
                       {comment.post?.categoryName && (
                         <span
-                          className="inline-flex items-center px-2 py-0.5 rounded text-xs mt-1"
-                          style={{
-                            backgroundColor: comment.post?.categoryColor ? `${comment.post.categoryColor}20` : '#e5e7eb',
-                            color: comment.post?.categoryColor || '#374151'
-                          }}
+                          className={`inline-flex items-center px-2 py-0.5 rounded text-xs mt-1 ${
+                            comment.post?.categoryColor ? '' : 'bg-muted text-muted-foreground'
+                          }`}
+                          style={
+                            comment.post?.categoryColor
+                              ? {
+                                  backgroundColor: `${comment.post.categoryColor}20`,
+                                  color: comment.post.categoryColor
+                                }
+                              : undefined
+                          }
                         >
                           {comment.post.categoryName}
                         </span>
@@ -264,7 +268,8 @@ export function ProfilePage() {
     e.preventDefault();
     e.stopPropagation();
 
-    if (!confirm('确定要取消收藏这篇文章吗？')) {
+    const confirmed = await confirm({ title: '取消收藏', message: '确定要取消收藏这篇文章吗？' });
+    if (!confirmed) {
       return;
     }
 
@@ -434,14 +439,14 @@ export function ProfilePage() {
       
       {/* 错误消息 */}
       {error && (
-        <div className="bg-red-50 border border-red-200 rounded-lg p-4 mb-6">
-          <p className="text-red-800">{error}</p>
+        <div className="bg-destructive/10 border border-destructive/20 rounded-lg p-4 mb-6">
+          <p className="text-destructive">{error}</p>
         </div>
       )}
       
       {/* 标签页导航 */}
-      <div className="border-b border-border mb-6">
-        <nav className="flex space-x-8">
+      <div className="border-b border-border mb-6 overflow-x-auto">
+        <nav className="flex space-x-6 sm:space-x-8 min-w-max">
           <button
             onClick={() => {
               setActiveTab('comments');

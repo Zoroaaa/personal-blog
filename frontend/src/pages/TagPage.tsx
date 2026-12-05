@@ -17,6 +17,7 @@ import { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { api } from '../utils/api';
 import { Breadcrumbs } from '../components/Breadcrumbs';
+import { SEO } from '../components/SEO';
 import { useSiteConfig } from '../hooks/useSiteConfig';
 import { transformTag, transformPostList } from '../utils/apiTransformer';
 import type { Tag, PostListItem } from '../types';
@@ -124,6 +125,7 @@ export function TagPage() {
 
   return (
     <div className="min-h-screen bg-background">
+      <SEO title={`#${tag.name}`} description={tag.description || `浏览标签 #${tag.name} 下的全部文章`} />
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-5">
         <Breadcrumbs items={[{ label: '标签' }, { label: `#${tag.name}` }]} />
       </div>

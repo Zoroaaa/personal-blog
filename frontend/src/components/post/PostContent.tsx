@@ -40,8 +40,8 @@ export function PostContent({ post }: PostContentProps) {
         {toc.length > 0 && <TableOfContents items={toc} />}
 
         {/* 正文内容：样式来自 src/styles/markdown.css */}
-        <div className="flex-1 min-w-0">
-          <div className="max-w-none mb-8">
+        <div className="flex-1 min-w-0 max-w-3xl">
+          <div className="markdown-body max-w-none mb-8">
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
               rehypePlugins={rehypePlugins}

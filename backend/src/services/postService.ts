@@ -32,6 +32,7 @@ import { SoftDeleteHelper } from '../utils/softDeleteHelper';
 import { createInteractionNotification } from './notificationService';
 import { isInteractionSubtypeEnabled } from './notificationSettingsService';
 import {
+  AUTH_CONSTANTS,
   POST_CONSTANTS,
   NOTIFICATION_PREVIEW_CONSTANTS,
   POST_PASSWORD_TOKEN_CONSTANTS,
@@ -237,7 +238,7 @@ export class PostService {
     const params: any[] = [];
 
     if (category) {
-      sql += ` AND c.slug = ?`;
+      sql += ` AND c.slug = ? AND c.deleted_at IS NULL`;
       params.push(category);
     }
 
@@ -245,7 +246,7 @@ export class PostService {
       sql += ` AND p.id IN (
         SELECT pt.post_id FROM post_tags pt
         JOIN tags t ON pt.tag_id = t.id
-        WHERE t.slug = ?
+        WHERE t.slug = ? AND t.deleted_at IS NULL
       )`;
       params.push(tag);
     }
@@ -275,7 +276,7 @@ export class PostService {
     const countParams: any[] = [];
 
     if (category) {
-      countSql += ' AND c.slug = ?';
+      countSql += ' AND c.slug = ? AND c.deleted_at IS NULL';
       countParams.push(category);
     }
 
@@ -283,7 +284,7 @@ export class PostService {
       countSql += ` AND p.id IN (
         SELECT pt.post_id FROM post_tags pt
         JOIN tags t ON pt.tag_id = t.id
-        WHERE t.slug = ?
+        WHERE t.slug = ? AND t.deleted_at IS NULL
       )`;
       countParams.push(tag);
     }
@@ -479,19 +480,26 @@ export class PostService {
     let sql: string;
     let params: any[] = [];
 
-    const hasChinese = /[\u4e00-\u9fa5]/.test(q || '');
-    const shouldUseFts = !hasChinese && useFts && q && q.trim().length > 0;
-    const escapedQuery = shouldUseFts ? escapeFts5Query(q!.trim()) : '';
+    const trimmedQ = (q || '').trim();
+    const hasChinese = /[\u4e00-\u9fa5]/.test(trimmedQ);
+    // trigram 分词要求至少 3 个字符；1-2 个汉字仍走 LIKE 回退，>= 3 个汉字走 posts_fts_trigram
+    const useTrigramFts = hasChinese && useFts && trimmedQ.length >= 3;
+    const useUnicodeFts = !hasChinese && useFts && trimmedQ.length > 0;
+    const shouldUseFts = useTrigramFts || useUnicodeFts;
+    const ftsTable = useTrigramFts ? 'posts_fts_trigram' : 'posts_fts';
+    const escapedQuery = shouldUseFts
+      ? (useTrigramFts ? `"${trimmedQ.replace(/"/g, '""')}"` : escapeFts5Query(trimmedQ))
+      : '';
 
     if (shouldUseFts) {
       sql = `
-        SELECT ${POST_LIST_COLUMNS}, posts_fts.rank as search_rank
-        FROM posts_fts
-        JOIN posts p ON posts_fts.rowid = p.id
+        SELECT ${POST_LIST_COLUMNS}, ${ftsTable}.rank as search_rank
+        FROM ${ftsTable}
+        JOIN posts p ON ${ftsTable}.rowid = p.id
         LEFT JOIN users u ON p.author_id = u.id
         LEFT JOIN categories c ON p.category_id = c.id
         LEFT JOIN columns col ON p.column_id = col.id
-        WHERE posts_fts MATCH ? AND p.status = 'published' AND p.visibility = 'public' AND p.deleted_at IS NULL AND u.deleted_at IS NULL
+        WHERE ${ftsTable} MATCH ? AND p.status = 'published' AND p.visibility = 'public' AND p.deleted_at IS NULL AND u.deleted_at IS NULL
       `;
       params.push(escapedQuery);
     } else {
@@ -512,7 +520,7 @@ export class PostService {
     }
 
     if (category) {
-      sql += ` AND c.slug = ?`;
+      sql += ` AND c.slug = ? AND c.deleted_at IS NULL`;
       params.push(category);
     }
 
@@ -520,14 +528,14 @@ export class PostService {
       sql += ` AND p.id IN (
         SELECT pt.post_id FROM post_tags pt
         JOIN tags t ON pt.tag_id = t.id
-        WHERE t.slug = ?
+        WHERE t.slug = ? AND t.deleted_at IS NULL
       )`;
       params.push(tag);
     }
 
     if (finalSortBy === 'relevance' && q) {
       if (shouldUseFts) {
-        sql += ` ORDER BY posts_fts.rank ASC, p.published_at DESC LIMIT ? OFFSET ?`;
+        sql += ` ORDER BY ${ftsTable}.rank ASC, p.published_at DESC LIMIT ? OFFSET ?`;
       } else {
         sql += ` ORDER BY 
           CASE 
@@ -554,11 +562,11 @@ export class PostService {
     if (shouldUseFts) {
       countSql = `
         SELECT COUNT(*) as total
-        FROM posts_fts
-        JOIN posts p ON posts_fts.rowid = p.id
+        FROM ${ftsTable}
+        JOIN posts p ON ${ftsTable}.rowid = p.id
         LEFT JOIN categories c ON p.category_id = c.id
         LEFT JOIN users u ON p.author_id = u.id
-        WHERE posts_fts MATCH ? AND p.status = 'published' AND p.visibility = 'public' AND p.deleted_at IS NULL AND u.deleted_at IS NULL
+        WHERE ${ftsTable} MATCH ? AND p.status = 'published' AND p.visibility = 'public' AND p.deleted_at IS NULL AND u.deleted_at IS NULL
       `;
       countParams.push(escapedQuery);
     } else {
@@ -575,7 +583,7 @@ export class PostService {
     }
 
     if (category) {
-      countSql += ' AND c.slug = ?';
+      countSql += ' AND c.slug = ? AND c.deleted_at IS NULL';
       countParams.push(category);
     }
 
@@ -583,7 +591,7 @@ export class PostService {
       countSql += ` AND p.id IN (
         SELECT pt.post_id FROM post_tags pt
         JOIN tags t ON pt.tag_id = t.id
-        WHERE t.slug = ?
+        WHERE t.slug = ? AND t.deleted_at IS NULL
       )`;
       countParams.push(tag);
     }
@@ -630,7 +638,7 @@ export class PostService {
       LEFT JOIN users u ON p.author_id = u.id
       LEFT JOIN categories c ON p.category_id = c.id
       LEFT JOIN columns col ON p.column_id = col.id
-      WHERE p.slug = ? AND p.status = 'published' AND p.deleted_at IS NULL
+      WHERE p.slug = ? AND ${buildPostVisibilityWhere('p')} AND (u.id IS NULL OR u.deleted_at IS NULL)
     `).bind(slug).first() as (PostRow & {
       author_username?: string;
       author_name?: string;
@@ -860,7 +868,7 @@ export class PostService {
 
     let passwordHash = null;
     if (finalVisibility === 'password' && password) {
-      passwordHash = await bcrypt.hash(password, 10);
+      passwordHash = await bcrypt.hash(password, AUTH_CONSTANTS.BCRYPT_ROUNDS);
     }
 
     const finalStatus = status || 'draft';
@@ -993,10 +1001,12 @@ export class PostService {
 
     const readingTime = content ? Math.ceil(content.length / POST_CONSTANTS.READING_SPEED) : post.reading_time;
 
+    // 局部更新未传 visibility 时沿用原值，避免误清空 password_hash 导致密码校验报 500
+    const effectiveVisibility = visibility || post.visibility;
     let passwordHash = post.password_hash;
-    if (visibility === 'password') {
+    if (effectiveVisibility === 'password') {
       if (password) {
-        passwordHash = await bcrypt.hash(password, 10);
+        passwordHash = await bcrypt.hash(password, AUTH_CONSTANTS.BCRYPT_ROUNDS);
       } else if (!post.password_hash) {
         return {
           success: false,
@@ -1070,6 +1080,24 @@ export class PostService {
 
     await db.batch(statements);
 
+    // 正文或标题有变更时保存旧版本快照（最多保留最近 20 个版本）
+    if ((title && title !== post.title) || (content && content !== post.content)) {
+      try {
+        await db.prepare(`
+          INSERT INTO post_revisions (post_id, title, content, summary, edited_by)
+          VALUES (?, ?, ?, ?, ?)
+        `).bind(postId, post.title, post.content, post.summary ?? null, userId).run();
+        await db.prepare(`
+          DELETE FROM post_revisions
+          WHERE post_id = ? AND id NOT IN (
+            SELECT id FROM post_revisions WHERE post_id = ? ORDER BY created_at DESC, id DESC LIMIT 20
+          )
+        `).bind(postId, postId).run();
+      } catch {
+        // 历史版本写入失败不影响主更新流程（兼容尚未建表的测试环境）
+      }
+    }
+
     return {
       success: true,
       message: 'Post updated successfully'
@@ -1114,23 +1142,146 @@ export class PostService {
 
     await SoftDeleteHelper.softDelete(db, 'posts', postId);
 
-    // TODO(postService): 语义冲突——文章是软删（deleted_at 可恢复），但这里物理删除 R2 图片/附件，
-    // 恢复文章后配图将 404。本次不改行为。触发条件：若上线文章恢复/回收站功能，必须先改为
-    // 延迟物理清理（如按 deleted_at 过期后由清理任务删对象），不能在软删时立即删文件。
-    if (imagesToDelete.length > 0 && storage) {
-      for (const filename of imagesToDelete) {
-        try {
-          await storage.delete(filename);
-        } catch (error) {
-          logger.warn('Failed to delete image:', filename, error);
-        }
+    // 软删保留 R2 图片/附件以支持回收站恢复；仅在永久删除（permanentDeletePost）时物理清理对象
+    return {
+      success: true,
+      imagesDeleted: 0,
+      message: 'Post moved to trash'
+    };
+  }
+
+  static async getTrashedPosts(
+    db: any,
+    query: { page?: number; limit?: number }
+  ): Promise<{ success: boolean; posts: any[]; pagination: any }> {
+    const page = Math.max(1, query.page || 1);
+    const limit = Math.min(POST_CONSTANTS.MAX_PAGE_SIZE, Math.max(1, query.limit || POST_CONSTANTS.DEFAULT_PAGE_SIZE));
+    const offset = (page - 1) * limit;
+
+    const [{ results }, countResult] = await Promise.all([
+      db.prepare(`
+        SELECT p.id, p.title, p.slug, p.status, p.visibility, p.deleted_at, p.updated_at,
+               u.username as author_name, u.display_name as author_display_name,
+               c.name as category_name
+        FROM posts p
+        LEFT JOIN users u ON p.author_id = u.id
+        LEFT JOIN categories c ON p.category_id = c.id
+        WHERE p.deleted_at IS NOT NULL
+        ORDER BY p.deleted_at DESC
+        LIMIT ? OFFSET ?
+      `).bind(limit, offset).all(),
+      db.prepare('SELECT COUNT(*) as total FROM posts WHERE deleted_at IS NOT NULL').first() as Promise<TotalResult | null>,
+    ]);
+
+    const total = countResult?.total || 0;
+    return {
+      success: true,
+      posts: results || [],
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit)
       }
+    };
+  }
+
+  static async restorePost(
+    db: any,
+    postId: string
+  ): Promise<{ success: boolean; message?: string; statusCode?: 200 | 404 }> {
+    const post = await db.prepare(
+      'SELECT id FROM posts WHERE id = ? AND deleted_at IS NOT NULL'
+    ).bind(postId).first();
+
+    if (!post) {
+      return {
+        success: false,
+        message: 'Trashed post not found',
+        statusCode: 404
+      };
     }
+
+    await SoftDeleteHelper.restore(db, 'posts', postId);
 
     return {
       success: true,
-      imagesDeleted: imagesToDelete.length,
-      message: 'Post deleted successfully'
+      message: 'Post restored successfully'
+    };
+  }
+
+  static async getPostRevisions(
+    db: any,
+    postId: string,
+    userId: number,
+    userRole: string
+  ): Promise<{ success: boolean; revisions?: any[]; message?: string; statusCode?: 200 | 403 | 404 }> {
+    const post = await db.prepare(
+      'SELECT id, author_id FROM posts WHERE id = ? AND deleted_at IS NULL'
+    ).bind(postId).first() as { id: number; author_id: number } | null;
+
+    if (!post) {
+      return { success: false, message: 'Post not found', statusCode: 404 };
+    }
+    if (post.author_id !== userId && userRole !== 'admin') {
+      return { success: false, message: 'You do not have permission to view revisions', statusCode: 403 };
+    }
+
+    const { results } = await db.prepare(`
+      SELECT r.id, r.post_id, r.title, r.summary, r.edited_by, r.created_at,
+             u.username as editor_username, u.display_name as editor_display_name
+      FROM post_revisions r
+      LEFT JOIN users u ON r.edited_by = u.id
+      WHERE r.post_id = ?
+      ORDER BY r.created_at DESC, r.id DESC
+      LIMIT 20
+    `).bind(postId).all();
+
+    return { success: true, revisions: results || [] };
+  }
+
+  static async restorePostRevision(
+    db: any,
+    postId: string,
+    revisionId: string,
+    userId: number,
+    userRole: string
+  ): Promise<{ success: boolean; data?: { title: string; content: string; summary: string | null }; message?: string; statusCode?: 200 | 403 | 404 }> {
+    const post = await db.prepare(
+      'SELECT id, author_id, title, content, summary FROM posts WHERE id = ? AND deleted_at IS NULL'
+    ).bind(postId).first() as { id: number; author_id: number; title: string; content: string; summary: string | null } | null;
+
+    if (!post) {
+      return { success: false, message: 'Post not found', statusCode: 404 };
+    }
+    if (post.author_id !== userId && userRole !== 'admin') {
+      return { success: false, message: 'You do not have permission to restore revisions', statusCode: 403 };
+    }
+
+    const revision = await db.prepare(
+      'SELECT id, title, content, summary FROM post_revisions WHERE id = ? AND post_id = ?'
+    ).bind(revisionId, postId).first() as { id: number; title: string; content: string; summary: string | null } | null;
+
+    if (!revision) {
+      return { success: false, message: 'Revision not found', statusCode: 404 };
+    }
+
+    // 恢复前先将当前版本保留一条快照，避免误恢复丢失最新内容
+    await db.prepare(`
+      INSERT INTO post_revisions (post_id, title, content, summary, edited_by)
+      VALUES (?, ?, ?, ?, ?)
+    `).bind(postId, post.title, post.content, post.summary ?? null, userId).run();
+
+    await db.prepare(`
+      UPDATE posts
+      SET title = ?, content = ?, summary = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).bind(revision.title, revision.content, revision.summary ?? null, postId).run();
+
+    return {
+      success: true,
+      data: { title: revision.title, content: revision.content, summary: revision.summary },
+      message: 'Revision restored successfully'
     };
   }
 
@@ -1152,10 +1303,10 @@ export class PostService {
     }
 
     const post = await db.prepare(
-      'SELECT id, slug FROM posts WHERE id = ? AND deleted_at IS NULL'
-    ).bind(postId).first() as { id: number; slug: string } | null;
+      "SELECT id, slug, author_id, visibility FROM posts WHERE id = ? AND status = 'published' AND deleted_at IS NULL"
+    ).bind(postId).first() as { id: number; slug: string; author_id: number; visibility: string } | null;
 
-    if (!post) {
+    if (!post || (post.visibility === 'private' && post.author_id !== userId && user?.role !== 'admin')) {
       return {
         success: false,
         message: 'Post not found',
@@ -1172,12 +1323,12 @@ export class PostService {
     if (existing) {
       await db.batch([
         db.prepare('DELETE FROM likes WHERE id = ?').bind(existing.id),
-        db.prepare('UPDATE posts SET like_count = like_count - 1 WHERE id = ?').bind(postId)
+        db.prepare('UPDATE posts SET like_count = MAX(0, like_count - 1) WHERE id = ?').bind(postId)
       ]);
       liked = false;
     } else {
       await db.batch([
-        db.prepare('INSERT INTO likes (user_id, post_id) VALUES (?, ?)').bind(userId, postId),
+        db.prepare('INSERT OR IGNORE INTO likes (user_id, post_id) VALUES (?, ?)').bind(userId, postId),
         db.prepare('UPDATE posts SET like_count = like_count + 1 WHERE id = ?').bind(postId)
       ]);
       liked = true;
@@ -1232,8 +1383,10 @@ export class PostService {
     user: any,
     postId: string
   ): Promise<{ success: boolean; favorited?: boolean; message?: string; statusCode?: 200 | 201 | 400 | 401 | 403 | 404 | 409 | 500 | 503 }> {
-    const post = await db.prepare('SELECT id FROM posts WHERE id = ? AND deleted_at IS NULL').bind(postId).first() as { id: number } | null;
-    if (!post) {
+    const post = await db.prepare(
+      "SELECT id, author_id, visibility FROM posts WHERE id = ? AND status = 'published' AND deleted_at IS NULL"
+    ).bind(postId).first() as { id: number; author_id: number; visibility: string } | null;
+    if (!post || (post.visibility === 'private' && post.author_id !== userId && user?.role !== 'admin')) {
       return {
         success: false,
         message: 'Post not found',

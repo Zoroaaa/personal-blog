@@ -130,8 +130,44 @@ export function SEO({
       }
     }
 
+    // Canonical link
+    if (currentUrl) {
+      let canonical = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
+      if (!canonical) {
+        canonical = document.createElement('link');
+        canonical.setAttribute('rel', 'canonical');
+        document.head.appendChild(canonical);
+      }
+      canonical.setAttribute('href', currentUrl);
+    }
+
     // 视口设置
     setMetaTag('viewport', 'width=device-width, initial-scale=1.0');
+
+    // 文章页 BlogPosting JSON-LD 结构化数据
+    const ldId = 'seo-json-ld';
+    let ldScript = document.getElementById(ldId) as HTMLScriptElement | null;
+    if (type === 'article' && title) {
+      if (!ldScript) {
+        ldScript = document.createElement('script');
+        ldScript.id = ldId;
+        ldScript.type = 'application/ld+json';
+        document.head.appendChild(ldScript);
+      }
+      ldScript.textContent = JSON.stringify({
+        '@context': 'https://schema.org',
+        '@type': 'BlogPosting',
+        headline: title,
+        description: seoDescription,
+        image: seoImage,
+        url: currentUrl,
+        datePublished: publishedTime,
+        dateModified: modifiedTime || publishedTime,
+        author: seoAuthor ? { '@type': 'Person', name: seoAuthor } : undefined,
+      });
+    } else if (ldScript) {
+      ldScript.remove();
+    }
 
     // 字符编码
     let charset = document.querySelector('meta[charset]') as HTMLMetaElement;

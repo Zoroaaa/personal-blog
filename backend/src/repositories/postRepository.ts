@@ -28,6 +28,7 @@ export interface PostTag {
   id: number;
   name: string;
   slug: string;
+  color?: string | null;
 }
 
 export interface PostTagWithCount extends PostTag {
@@ -49,16 +50,16 @@ export async function attachTagsToPosts<T extends { id: number }>(
 
   const placeholders = postIds.map(() => '?').join(',');
   const { results } = await db.prepare(`
-    SELECT pt.post_id, t.id, t.name, t.slug
+    SELECT pt.post_id, t.id, t.name, t.slug, t.color
     FROM post_tags pt
     JOIN tags t ON pt.tag_id = t.id
-    WHERE pt.post_id IN (${placeholders})
+    WHERE pt.post_id IN (${placeholders}) AND t.deleted_at IS NULL
   `).bind(...postIds).all<TagRowWithPostId>();
 
   const tagsByPost = new Map<number, PostTag[]>();
   results.forEach((tag) => {
     const list = tagsByPost.get(tag.post_id) || [];
-    list.push({ id: tag.id, name: tag.name, slug: tag.slug });
+    list.push({ id: tag.id, name: tag.name, slug: tag.slug, color: tag.color });
     tagsByPost.set(tag.post_id, list);
   });
 
@@ -76,7 +77,7 @@ export async function fetchTagsForPost(
     SELECT t.id, t.name, t.slug, t.post_count
     FROM tags t
     JOIN post_tags pt ON t.id = pt.tag_id
-    WHERE pt.post_id = ?
+    WHERE pt.post_id = ? AND t.deleted_at IS NULL
   `).bind(postId).all<PostTagWithCount>();
 
   return results;

@@ -28,6 +28,7 @@ import { rateLimit } from '../middleware/rateLimit';
 import { isFeatureEnabled } from '../services/configService';
 import { safeParseInt, pathParam } from '../utils/validation';
 import { PostService } from '../services/postService';
+import { dispatchWebhook } from '../services/webhookService';
 import { ScheduleService } from '../services/scheduleService';
 import { POST_CONSTANTS, RATE_LIMIT_CONSTANTS } from '../config/constants';
 
@@ -77,7 +78,7 @@ postRoutes.get('/', async (c) => {
   }
 });
 
-postRoutes.get('/admin', requireAuth, async (c) => {
+postRoutes.get('/admin', requireAuth, requireAdmin, async (c) => {
   const logger = createLogger(c);
 
   try {
@@ -99,6 +100,82 @@ postRoutes.get('/admin', requireAuth, async (c) => {
     }));
   } catch (error) {
     logger.error('Get admin posts error', error);
+    throw error;
+  }
+});
+
+postRoutes.get('/trash', requireAuth, requireAdmin, async (c) => {
+  const logger = createLogger(c);
+
+  try {
+    const result = await PostService.getTrashedPosts(c.env.DB, {
+      page: safeParseInt(c.req.query('page'), 1),
+      limit: safeParseInt(c.req.query('limit'), POST_CONSTANTS.DEFAULT_PAGE_SIZE),
+    });
+
+    return c.json(successResponse({
+      posts: result.posts,
+      pagination: result.pagination
+    }));
+  } catch (error) {
+    logger.error('Get trashed posts error', error);
+    throw error;
+  }
+});
+
+postRoutes.post('/:id/restore', requireAuth, requireAdmin, async (c) => {
+  const logger = createLogger(c);
+
+  try {
+    const id = pathParam(c.req.param('id'), 'id');
+    const result = await PostService.restorePost(c.env.DB, id);
+
+    if (!result.success) {
+      throw appErrorFromResult(result.message || '恢复文章失败', result.statusCode ?? 404);
+    }
+
+    return c.json(successResponse({ restored: true }, result.message || '文章已恢复'));
+  } catch (error) {
+    logger.error('Restore post error', error);
+    throw error;
+  }
+});
+
+postRoutes.get('/:id/revisions', requireAuth, async (c) => {
+  const logger = createLogger(c);
+
+  try {
+    const id = pathParam(c.req.param('id'), 'id');
+    const user = c.get('user');
+    const result = await PostService.getPostRevisions(c.env.DB, id, user.userId, user.role);
+
+    if (!result.success) {
+      throw appErrorFromResult(result.message || '获取历史版本失败', result.statusCode ?? 404);
+    }
+
+    return c.json(successResponse({ revisions: result.revisions }));
+  } catch (error) {
+    logger.error('Get post revisions error', error);
+    throw error;
+  }
+});
+
+postRoutes.post('/:id/revisions/:revisionId/restore', requireAuth, async (c) => {
+  const logger = createLogger(c);
+
+  try {
+    const id = pathParam(c.req.param('id'), 'id');
+    const revisionId = pathParam(c.req.param('revisionId'), 'revisionId');
+    const user = c.get('user');
+    const result = await PostService.restorePostRevision(c.env.DB, id, revisionId, user.userId, user.role);
+
+    if (!result.success) {
+      throw appErrorFromResult(result.message || '恢复历史版本失败', result.statusCode ?? 404);
+    }
+
+    return c.json(successResponse(result.data, result.message || '已恢复到历史版本'));
+  } catch (error) {
+    logger.error('Restore post revision error', error);
     throw error;
   }
 });
@@ -478,6 +555,19 @@ postRoutes.put('/:id', requireAuth, async (c) => {
     }
 
     logger.info('Post updated successfully', { postId: id, userId: user.userId });
+
+    try {
+      c.executionCtx?.waitUntil(
+        dispatchWebhook(c.env, body?.status === 'published' ? 'post.published' : 'post.updated', {
+          postId: id,
+          title: body?.title,
+          status: body?.status,
+          userId: user.userId,
+        })
+      );
+    } catch {
+      // 测试环境无 executionCtx 时忽略
+    }
 
     return c.json(successResponse({ updated: true }, result.message || '文章已更新'));
   } catch (error) {

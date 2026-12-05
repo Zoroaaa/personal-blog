@@ -158,7 +158,7 @@ adminRoutes.put('/users/:id/status', requireAdmin, async (c) => {
       return c.json(errorResponse('Invalid user ID'), 400);
     }
 
-    const result = await AdminService.updateUserStatus(c.env.DB, userId, status, currentUser.userId);
+    const result = await AdminService.updateUserStatus(c.env.DB, userId, status, currentUser.userId, c.env.CACHE);
 
     if (!result.success) {
       return c.json(errorResponse(result.message || 'Error'), getStatus(result.statusCode, 400));
@@ -210,7 +210,7 @@ adminRoutes.delete('/users/:id', requireAdmin, async (c) => {
       return c.json(errorResponse('Invalid user ID'), 400);
     }
 
-    const result = await AdminService.deleteUser(c.env.DB, userId, currentUser.userId);
+    const result = await AdminService.deleteUser(c.env.DB, userId, currentUser.userId, c.env.CACHE);
 
     if (!result.success) {
       return c.json(errorResponse(result.message || 'Error'), getStatus(result.statusCode, 404));
@@ -267,4 +267,34 @@ adminRoutes.get('/export', requireAdmin, async (c) => {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Disposition': `attachment; filename="${filename}"`,
   });
+});
+
+adminRoutes.get('/digest-queue', requireAdmin, async (c) => {
+  const logger = createLogger(c);
+  try {
+    const limit = safeParseInt(c.req.query('limit'), 50);
+    const result = await AdminService.getDigestQueueFailures(c.env.DB, limit);
+    return c.json(successResponse(result.data));
+  } catch (error) {
+    logger.error('Get digest queue error', error);
+    return c.json(errorResponse('Failed to fetch digest queue'), 500);
+  }
+});
+
+adminRoutes.post('/digest-queue/:id/retry', requireAdmin, async (c) => {
+  const logger = createLogger(c);
+  try {
+    const id = c.req.param('id');
+    if (!id) {
+      return c.json(errorResponse('Invalid digest queue item ID'), 400);
+    }
+    const result = await AdminService.retryDigestQueueItem(c.env.DB, id);
+    if (!result.success) {
+      return c.json(errorResponse(result.message || 'Error'), getStatus(result.statusCode, 404));
+    }
+    return c.json(successResponse(result.data));
+  } catch (error) {
+    logger.error('Retry digest queue error', error);
+    return c.json(errorResponse('Failed to retry digest queue item'), 500);
+  }
 });

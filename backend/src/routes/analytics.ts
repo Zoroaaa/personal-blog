@@ -15,7 +15,7 @@
 import { Hono } from 'hono';
 import { Env, Variables } from '../types';
 import { successResponse, errorResponse, getStatus } from '../utils/response';
-import { requireAuth, requireAdmin } from '../middleware/auth';
+import { requireAuth, requireAdmin, optionalAuth } from '../middleware/auth';
 import { createLogger } from '../middleware/requestLogger';
 import { rateLimit } from '../middleware/rateLimit';
 import { safeParseInt, pathParam } from '../utils/validation';
@@ -114,6 +114,7 @@ analyticsRoutes.get('/users', requireAdmin, async (c) => {
 });
 
 analyticsRoutes.post('/track',
+  optionalAuth,
   rateLimit({
     windowMs: RATE_LIMIT_CONSTANTS.WINDOW_1_MINUTE,
     maxRequests: RATE_LIMIT_CONSTANTS.ANALYTICS_TRACK_MAX_REQUESTS,
