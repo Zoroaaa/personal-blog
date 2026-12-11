@@ -435,11 +435,11 @@ wrangler pages deploy dist
 
 ## 相关资源
 
-- [完整文档](./README.md)
-- [部署指南](./DEPLOYMENT.md)
-- [API 文档](./API.md)
-- [架构文档](./ARCHITECTURE.md)
-- [快速开始](./QUICKSTART.md)
+- [完整文档](../../README.md)
+- [部署指南](../DEPLOYMENT.md)
+- [API 文档](../API.md)
+- [架构文档](../ARCHITECTURE.md)
+- [快速开始](../QUICKSTART.md)
 
 ---
 

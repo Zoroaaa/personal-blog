@@ -51,7 +51,7 @@ cd frontend && bash check-theme.sh       # 主题合规检查（改 UI 颜色后
 | `frontend/src/stores/` | Zustand：`authStore`/`themeStore`/`notificationStore` | 只存客户端状态，不存服务端数据副本 |
 | `frontend/THEME_GUIDE.md` + `check-theme.sh` | 主题 token 对照与自动检查 | 颜色替换以它为准 |
 | `.github/workflows/deploy.yml` | 唯一发布流水线 | 见 3.4，不改 |
-| `docs/` | `API.md`/`ARCHITECTURE.md`/`DEPLOYMENT.md`/`QUICKSTART.md`/`changelog/` | 只描述当前状态；同步义务见第 7 节 |
+| `docs/` | `README.md`（文档唯一索引）/`API.md`/`ARCHITECTURE.md`/`DEPLOYMENT.md`/`QUICKSTART.md`/`changelog/` | 只描述当前状态；同步义务见第 7 节 |
 
 ## 3. 硬约束
 
@@ -140,6 +140,8 @@ Worker 直接上传 `frontend/dist`。手动部署必须走 `npm run deploy:manu
 - 必须注释：魔数/阈值/时间窗口、外部系统怪癖、兼容逻辑与移除条件、软删/缓存/权限约束。
 - 禁止：复述代码、留着注释掉的旧代码、无归属 `// TODO`（写成 `// TODO(模块): 原因 + 触发条件`）。注释与实现不一致时以代码为准，立刻改。
 
+**文档随项目实时更新**：文档是代码的一部分，改动代码的同一次改动内完成对应文档更新，不存在「先合代码、后补文档」；文档未同步的改动视为未完成。
+
 文档同步（同一次改动内完成）：
 
 | 改了什么 | 同步到 |
@@ -149,14 +151,15 @@ Worker 直接上传 `frontend/dist`。手动部署必须走 `npm run deploy:manu
 | 部署 / 环境变量 / 密钥 | `docs/DEPLOYMENT.md` + `backend/wrangler.toml` 注释 |
 | 目录结构 / 功能清单 | `README.md` |
 | 发版 | `docs/changelog/CHANGELOG_vX.Y.Z.md` |
+| 新增 / 迁移 / 删除文档 | `docs/README.md`（索引必须同步登记） |
 | 主题 token / 颜色规则 | `frontend/THEME_GUIDE.md` |
 
 文档规范：
 
 - **只写当前状态**：文档描述的是现在的代码。已完成的一次性方案/审计文档不留在 `docs/`；结论进 changelog，未完成项进代码注释或 Issue。
-- **版本头**：`README.md`、`docs/API.md`、`ARCHITECTURE.md`、`DEPLOYMENT.md`、`QUICKSTART.md` 顶部保留「版本 + 更新日期」，发版时统一改成新版本号与发布日期。
+- **版本头**：`README.md`、`docs/README.md`、`docs/API.md`、`ARCHITECTURE.md`、`DEPLOYMENT.md`、`QUICKSTART.md` 顶部保留「版本 + 更新日期」，发版时统一改成新版本号与发布日期。
 - **命名**：常驻文档用全大写（`API.md`）；版本日志 `docs/changelog/CHANGELOG_vX.Y.Z.md`，一个版本一个文件。
-- **单一来源**：命令、目录、表结构、接口分别只在 AGENTS / ARCHITECTURE / API / DEPLOYMENT 维护一份，其他地方引用而不复制。
+- **单一来源**：命令、目录、表结构、接口分别只在 AGENTS / ARCHITECTURE / API / DEPLOYMENT 维护一份，其他地方引用而不复制。文档索引唯一入口是 `docs/README.md`，根 `README.md` 的文档章节只保留常用直达链接。
 - **失效即删**：改代码时顺手删除被替代的段落；不允许「旧值 + 新值」并存，也不保留注释掉的旧文档内容。
 
 ## 8. 验证

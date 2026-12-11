@@ -194,7 +194,7 @@ personal-blog/
 │   └── check-theme.sh        # 主题门禁
 ├── database/                 # 幂等重放的 schema（v1.1 → v1.3 → v1.4 → v1.5）
 ├── scripts/                  # migrate.sh / init.sh / guard-deploy.sh
-├── docs/                     # API / 架构 / 部署 / 快速开始 / changelog
+├── docs/                     # 文档中心：README.md 索引 + API / 架构 / 部署 / 快速开始 / changelog
 ├── wrangler.toml             # 仅供 Deploy to Cloudflare 按钮读取
 └── package.json              # workspaces 与根脚本
 ```
@@ -232,14 +232,16 @@ npm run deploy:manual
 
 ## 文档
 
-| 文档 | 内容 |
+完整文档索引见 [docs/README.md](./docs/README.md)（按定位汇总，文档随代码实时更新）。常用直达：
+
+| 文档 | 定位 |
 |------|------|
-| [docs/QUICKSTART.md](./docs/QUICKSTART.md) | 本地开发与首个管理员 |
+| [docs/QUICKSTART.md](./docs/QUICKSTART.md) | 本地从零跑起来与首个管理员 |
 | [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) | 架构、目录、数据模型、缓存与安全 |
 | [docs/API.md](./docs/API.md) | 接口清单与请求/响应约定 |
 | [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md) | Cloudflare 资源、CI、域名与排障 |
 | [docs/changelog/](./docs/changelog/) | 按版本记录的更新日志 |
-| [AGENTS.md](./AGENTS.md) | 仓库协作规范（命令、边界、硬约束） |
+| [AGENTS.md](./AGENTS.md) | 协作规范（命令、边界、硬约束） |
 
 ---
 
